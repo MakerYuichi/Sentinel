@@ -21,7 +21,7 @@ class Turn(BaseModel):
     speaker: Speaker
     start: float = Field(ge=0.0)
     end: float = Field(ge=0.0)
-    text: str
+    text: str = Field(repr=False)
     asr_conf: float = Field(ge=0.0, le=1.0)
 
     @model_validator(mode="after")
@@ -57,3 +57,7 @@ class Call(BaseModel):
     @property
     def duration_s(self) -> float:
         return max((t.end for t in self.turns), default=0.0)
+    
+    def __repr__(self) -> str:
+        n = len(self.turns)
+        return f"Call(call_id={self.call_id!r}, started_at={self.started_at.isoformat()!r}, turns=<{n} redacted>)"
