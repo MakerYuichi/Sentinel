@@ -84,8 +84,116 @@ have that path created *before* the commit that references it. Added a check:
 
 ---
 
+## Entry 004 — 2026-12-03 — `make gate` failed: "No rule to make target 'gate'"
+
+**What the AI did:** Told the user to run `make gate`, but the `Makefile` did
+not contain a `gate:` target. Running `make gate` returned
+`make: *** No rule to make target 'gate'.  Stop.`
+
+**Why it's wrong:** Same pattern as Entry 003 — the plan referenced something
+(a `gate:` target) that was never written to disk.
+
+**Diagnosis:** The `Makefile` was missing the `gate` rule (or had it with
+spaces instead of tabs). `cat -A Makefile` would show `^I` for tabs.
+
+**Fix:** Overwrote `Makefile` with correct targets using tabs; verified
+`make gate` -> `gate OK`.
+
+**Prevention:** Pre-commit tab check:
+`grep -nP '^    ' Makefile && echo "ERROR: spaces, not tabs" || true`.
+
+---
+
 ## Entry 005 — 2026-12-03 — schema tests failed with ModuleNotFoundError: sentinel
 
 **What the AI did:** Added `src/sentinel/schema.py` and `tests/unit/test_schema.py`
 in Phase 1, but no `pyproject.toml` or `pythonpath` config. Running `make gate`
 produced:
+
+```
+tests/unit/test_schema.py:5: in <module>
+    from sentinel.schema import Call, Turn
+E   ModuleNotFoundError: No module named 'sentinel'
+```
+
+**Why it's wrong:** Python doesn't infer package roots from directory
+convention. `src/sentinel/` is not importable as `sentinel` unless `src/` is
+on `sys.path`. The Phase 0 Dockerfile ran `pip install -r requirements.lock`
+but never installed the project itself, so `sentinel` was absent from
+site-packages.
+
+**Diagnosis:** Plan omission — code was added under `src/` but `src` was never
+declared a package root. Fixed with `pythonpath = ["src"]` in pytest config
+plus a `pyproject.toml` so `pip install .` is available in Phase 4.
+
+**Fix:** Added `pyproject.toml` with
+`[tool.pytest.ini_options] pythonpath = ["src"]`.
+
+**Prevention:** Any test importing a project module now exercises package
+discovery. `./dev.sh gate` catches it in seconds.
+
+---
+
+## Entry 006 — 2026-12-03 — `dev.sh` review: nine portability and pinning fixes
+
+**What the AI did:** Shipped `dev.sh` that passed `./dev.sh gate`, but a
+review found nine issues; four would have broken the grader.
+
+**Why each matters:**
+
+1. **Help printed code.** `sed -n '2,20p'` ran past the comment block (ends at
+   line 15); `./dev.sh help` dumped `set -euo pipefail`.
+2. **Docker check blocked help.** Couldn't read usage without Docker running.
+3. **`pip-tools` unpinned.** Lock tool itself floated; breaks strict pinning.
+4. **No `--platform`.** Apple Silicon resolves arm64 wheels; grader is
+   linux/amd64 — `pip install --require-hashes` would fail on grader.
+5. **Root-owned files on Linux.** `lock` ran as root inside the mount; on
+   Linux the file was owned by root.
+6. **CRLF line endings.** Windows checkout gets CRLF in `*.sh`; shebang breaks
+   under WSL/Git Bash, and on a Linux grader's clone.
+
+**Diagnosis:** `dev.sh` was written quickly with no portability review. The
+Phase 0 plan said "pinned base image" but said nothing about the lock tool
+itself or the target platform.
+
+**Fix:** The nine-item revision:
+- `sed -n '2,15p'` for help
+- Docker check moved below the help early-exit
+- `PIP_TOOLS_VERSION=7.4.1`
+- `--platform linux/amd64` on `build` and `lock`
+- `--user "$(id -u):$(id -g)"` on `lock`
+- `.gitattributes` with `*.sh text eol=lf`
+- `chmod +x` committed via `git update-index --chmod=+x`
+
+**Prevention:** Any tool producing committed artifacts is pinned in the
+script. `--platform linux/amd64` is the default for `build` and `lock`.
+
+---
+
+## Entry 007 — 2026-12-03 — `[VERIFY]` gate blocked policy commit (test worked as intended)
+
+**What happened:** The first `policy.yaml` shipped with `[VERIFY]` markers in
+every `source:` field. `test_no_unverified_sources` failed the gate:
+
+```
+1 failed, 25 passed, 1 xfailed
+FAILED test_no_unverified_sources — P-ID-01 has an unverified source
+```
+
+**Why it's correct behavior:** This is a *successful* test, not a bug. The
+brief says to verify RBI citations before citing them; the test enforces that
+no fabricated citation can be committed. It blocked the commit until every
+source was replaced with a real clause (with para number) or honestly labelled
+"internal policy".
+
+**Diagnosis:** The gate functioned exactly as designed. The failure was the
+signal to do the citation-verification step, not to remove the test.
+
+**Fix:** Replaced every `[VERIFY]` with either a real RBI clause
+(RBI (NBFC – RBC) Directions 2025 para 100; RBI (Digital Lending) Directions
+2025 para 8(i) / Chapter III; DPDP Act 2023) or "internal policy" for rules
+without an explicit RBI basis (P-ID-01 partial, P-ID-02, P-ESC-01,
+P-ASR-01, P-LAT-01, P-CLOSE-01).
+
+**Prevention:** Keep `test_no_unverified_sources` as a permanent gate. It is
+what forces honest labelling.
