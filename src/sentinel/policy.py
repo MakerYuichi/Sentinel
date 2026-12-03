@@ -58,6 +58,7 @@ PARAM_MODELS: dict[str, type[BaseModel]] = {
     "state_machine.disclose_terms_before_commit": _NoParams,
     "state_machine.escalation_on_request_or_distress": _NoParams,
     "state_machine.closing_present": _NoParams,
+    "phrases.prohibited_conduct": _NoParams,   # 2.3.1
 }
 
 
