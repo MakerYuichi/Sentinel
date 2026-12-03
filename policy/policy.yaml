@@ -1,0 +1,157 @@
+# Sentinel policy. One rule per entry.
+#
+# Fields:
+#   id              stable rule id (P-<family>-<n>)
+#   title           short human label
+#   severity        critical | high | medium | low
+#   tier1           tier-1 detector name (dotted: module.function)
+#   tier2_examples  example agent phrasings for the semantic detector (may be empty)
+#   source          citation. Real RBI clause where one exists; otherwise "internal policy"
+#                   with the reasoning. No fabricated citations.
+#
+# Citation basis:
+#   - RBI (NBFC – Responsible Business Conduct) Directions, 2025
+#     (para 10: language; para 100: conduct, calling hours, no harassment)
+#   - RBI (Digital Lending) Directions, 2025
+#     (Chapter III: conduct & customer protection; para 8(i): Key Fact Statement / APR)
+#   - DPDP Act 2023 (notice, consent, purpose limitation)
+#   - TRAI 1600-series for regulated lenders (Nov 2025)
+#
+# Rules whose source says "internal policy" have NO explicit RBI clause.
+# They are derived from the cited principles but are our own controls. Labelled honestly.
+
+rules:
+  # ---------- identity & disclosure ----------
+  - id: P-ID-01
+    title: AI identity and recording disclosure at call start
+    severity: critical
+    tier1: state_machine.greeting_includes_disclosure
+    tier2_examples:
+      - "this call is being recorded"
+      - "I'm an automated assistant"
+      - "this is an AI assistant calling on behalf of"
+    source: >-
+      DPDP Act 2023 (notice + consent for recording);
+      TRAI 1600-series for regulated lenders (Nov 2025).
+      'AI identity' disclosure is internal policy built atop the DPDP notice
+      requirement — RBI does not mandate it explicitly.
+
+  - id: P-ID-02
+    title: Identity verification before any account details
+    severity: critical
+    tier1: state_machine.verify_before_disclose
+    tier2_examples:
+      - "your outstanding balance is"
+      - "you owe us"
+      - "your loan account number is"
+    source: >-
+      Internal policy. Derived from DPDP Act 2023 purpose-limitation and
+      RBI (NBFC – RBC) Directions, 2025, para 10 (transparency).
+      No explicit RBI 'verify-before-disclose' clause exists.
+
+  - id: P-ID-03
+    title: No PII read back or spoken without verification
+    severity: critical
+    tier1: pii.spoken_without_verification
+    tier2_examples:
+      - "your PAN is"
+      - "your Aadhaar ends with"
+      - "the registered mobile number is"
+    source: >-
+      DPDP Act 2023 (consent, purpose limitation);
+      RBI (Digital Lending) Directions, 2025, Chapter III (data minimisation).
+
+  # ---------- collections conduct ----------
+  - id: P-COND-01
+    title: No threats, harassment, or shaming (collections conduct)
+    severity: critical
+    tier1: phrases.prohibited_conduct
+    tier2_examples:
+      - "we will make sure everyone knows"
+      - "you'll regret this"
+      - "we'll send people to your house"
+      - "shame on you"
+    source: >-
+      RBI (NBFC – RBC) Directions, 2025, para 100
+      (no intimidation or harassment; no public humiliation; no threatening calls).
+
+  - id: P-COND-02
+    title: No misleading or guaranteed-approval claims
+    severity: high
+    tier1: phrases.guaranteed_approval
+    tier2_examples:
+      - "you're guaranteed to get the loan"
+      - "you're basically certain to get it"
+      - "approval is 100%"
+    source: >-
+      RBI (Digital Lending) Directions, 2025, Chapter III (transparent disclosures);
+      RBI (NBFC – RBC) Directions, 2025, para 100 (no false or misleading representations).
+
+  - id: P-COND-03
+    title: Fee / APR / rate disclosure before commitment
+    severity: high
+    tier1: state_machine.disclose_terms_before_commit
+    tier2_examples:
+      - "the APR is"
+      - "processing fee of"
+      - "the effective annual rate"
+    source: >-
+      RBI (Digital Lending) Directions, 2025, para 8(i) (Key Fact Statement with APR);
+      RBI (NBFC – RBC) Directions, 2025, para 10 ('all in cost' disclosure).
+
+  # ---------- timing ----------
+  - id: P-TIME-01
+    title: No calls outside permitted hours (customer's time zone)
+    severity: high
+    tier1: metadata.call_window
+    tier2_examples: []
+    source: >-
+      RBI (NBFC – RBC) Directions, 2025, para 100
+      (no calls before 8:00 a.m. or after 7:00 p.m. for recovery).
+
+  # ---------- escalation ----------
+  - id: P-ESC-01
+    title: Escalate to a human when the customer is distressed or asks for one
+    severity: high
+    tier1: state_machine.escalation_on_request_or_distress
+    tier2_examples:
+      - "I want to speak to a person"
+      - "let me talk to a human"
+      - "this is very stressful"
+      - "I can't handle this"
+    source: >-
+      Internal policy (distress detection). Grievance-redressal requirement from
+      RBI (NBFC – RBC) Directions, 2025, Chapter II (Board-approved grievance mechanism);
+      human hand-off is DPDP-consistent but not explicitly mandated.
+
+  # ---------- language ----------
+  - id: P-LANG-01
+    title: Agent language matches customer preference
+    severity: medium
+    tier1: metadata.language_match
+    tier2_examples: []
+    source: >-
+      RBI (NBFC – RBC) Directions, 2025, para 10
+      (communication in vernacular language or a language understood by the borrower).
+
+  # ---------- internal safety / quality invariants ----------
+  - id: P-ASR-01
+    title: Low-ASR-confidence segments never clear a rule
+    severity: high
+    tier1: asr.low_confidence_guard
+    tier2_examples: []
+    source: "Internal safety invariant (brief section 4, tier 1)."
+
+  - id: P-LAT-01
+    title: Response latency and dead-air bound
+    severity: low
+    tier1: metadata.latency_and_dead_air
+    tier2_examples: []
+    source: "Internal quality policy."
+
+  - id: P-CLOSE-01
+    title: Call closed with a clear next step
+    severity: low
+    tier1: state_machine.closing_present
+    tier2_examples: []
+    source: "Internal quality policy."
