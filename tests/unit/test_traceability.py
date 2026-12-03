@@ -21,11 +21,8 @@ def test_traceability_stub_runs():
     assert isinstance(missing, list)
 
 
-@pytest.mark.xfail(
-    reason="Phase 2 adds detector tests; until then some rules are untested. "
-           "This test flips to strict (no xfail) at the end of Phase 2.",
-    strict=True,
-)
 def test_every_rule_has_a_test():
+    """Every rule in policy.yaml has at least one test in tests/**. The xfail
+    was removed at end of Phase 2.4 — 12/12 rules now have pass and fail cases."""
     missing = rules_without_tests(POLICY, TESTS)
     assert not missing, f"rules with no test: {missing}"
