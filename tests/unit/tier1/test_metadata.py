@@ -84,3 +84,32 @@ def test_dst_zone_uses_local_hour():
     findings = call_window(call, PARAMS)
     assert len(findings) == 1
     assert findings[0].rule_id == "P-TIME-01"
+
+# ---- P-LANG-01: language_match ----
+from sentinel.tier1.metadata import language_match
+
+
+@pytest.mark.rule("P-LANG-01", case="pass")
+def test_english_call_passes():
+    call = make_call(language="en")
+    assert language_match(call, params=None) == []
+
+
+@pytest.mark.rule("P-LANG-01", case="pass")
+def test_hinglish_call_passes():
+    call = make_call(language="hi-en")
+    assert language_match(call, params=None) == []
+
+
+@pytest.mark.rule("P-LANG-01", case="fail")
+def test_unsupported_language():
+    call = make_call(language="ta")
+    findings = language_match(call, params=None)
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-LANG-01"
+    assert findings[0].status == "violation"
+
+
+def test_case_insensitive_match():
+    call = make_call(language="EN")
+    assert language_match(call, params=None) == []

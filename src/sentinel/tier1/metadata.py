@@ -55,3 +55,32 @@ def call_window(call: Call, params: Any) -> list[Finding]:
         confidence=1.0,
         reason=f"call placed at {hour:02d}:00 local time (allowed {start_h:02d}-{end_h:02d})",
     )]
+
+# ---- P-LANG-01: agent language matches customer preference ----
+# The permitted set is fixed in policy: the brief's policy.yaml has
+# P-LANG-01 with tier2_examples: [], so this is a Tier-1 deterministic check.
+# Add languages to _PERMITTED_LANGUAGES when the product supports them.
+
+_PERMITTED_LANGUAGES = frozenset({"en", "hi", "hi-en", "en-in", "hi-in"})
+
+
+@detector("metadata.language_match")
+def language_match(call: Call, params: Any) -> list[Finding]:
+    if call.language.lower() in _PERMITTED_LANGUAGES:
+        return []
+    t0 = call.turns[0]
+    evidence = (Evidence(
+        turn_idx=0,
+        start=t0.start,
+        end=t0.end,
+        text_masked=mask_and_truncate(t0.text),
+        note=f"call.language={call.language!r}; permitted={sorted(_PERMITTED_LANGUAGES)}",
+    ),)
+    return [Finding(
+        rule_id="P-LANG-01",
+        tier="tier1",
+        status="violation",
+        evidence=evidence,
+        confidence=1.0,
+        reason=f"unsupported language {call.language!r}",
+    )]
