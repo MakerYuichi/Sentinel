@@ -37,7 +37,9 @@ case "$cmd" in
     ;;
 
   test)
-    docker run --rm "$IMAGE" pytest -q
+    shift
+    docker run --rm -t "$IMAGE" \
+      pytest -v --tb=short --color=yes "$@"
     ;;
 
   gate)
