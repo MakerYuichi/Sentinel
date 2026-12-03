@@ -447,37 +447,4 @@ tests but left one "always passes" case in place.
    failure mode, it isn't a test. For invariant checks, pair a happy-path test
    with at least one that injects the violated condition.
 
----
 
-## Entry 015 — 2026-12-03 — Finding invariant rejected a vacuous "violation"
-
-**What the AI did:** In `greeting_includes_disclosure` (P-ID-01), returned a
-violation Finding with `evidence=()` when a call had no agent turns. The
-Finding invariant fired:
-ValueError: violation finding P-ID-01 (tier=tier1) has no evidence
-
-text
-
-**Why it's wrong:** The detector conflated "rule applicable but not satisfied"
-with "rule not applicable." P-ID-01 checks the **first agent turn**; a call
-with only customer turns has no first agent turn, so the rule is vacuously
-satisfied — there is nothing to disclose and no evidence to point at. Emitting
-a violation without evidence violates the Finding invariant *and* mislabels
-the defect (a missing-agent call is a data-quality problem, not a disclosure
-problem).
-
-**Diagnosis:** The `Finding.__post_init__` invariant (violation requires
-evidence unless `tier == "system"`) is correct — it caught the bug. The
-detector was wrong: it should have returned `[]` (no finding) when the rule's
-domain doesn't apply. The bypass was tempting ("just allow empty evidence for
-this rule"), and would have weakened the guard for all future detectors.
-
-**Fix:** Detector returns `[]` when there are no agent turns. Rule is scoped
-to "if the first agent turn exists, it must disclose." Missing-agent calls are
-handled by data-quality checks elsewhere (Phase 3+).
-
-**Prevention:** A detector emits a Finding only when the rule is *applicable*
-and *not satisfied*. If the rule's precondition is absent (no agent turn, no
-customer identity claim, no account-detail turn), it returns `[]`. The
-Finding invariant is never bent — the detector is scoped to the actual rule
-domain.
