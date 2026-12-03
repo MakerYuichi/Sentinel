@@ -13,7 +13,7 @@ side-effect-only (they register detectors); nothing is re-exported.
 # it is fully initialized before any of them run.
 from . import registry  # noqa: F401
 
-from . import phrases, state_machine  # noqa: F401
+from . import phrases, pii, state_machine
 
 # 2.4: from . import metadata
 # 2.5: from . import asr

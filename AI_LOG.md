@@ -447,4 +447,66 @@ tests but left one "always passes" case in place.
    failure mode, it isn't a test. For invariant checks, pair a happy-path test
    with at least one that injects the violated condition.
 
+---
 
+## Entry 016 — 2026-12-03 — P-ID-03 test assumed a bare date proves identity
+
+**What the AI did:** Wrote `test_pii_spoken_after_verification` with the
+customer's verification turn as `"15 August 1990."` — a bare date. The
+`spoken_without_verification` detector uses `_VERIFICATION_PATTERNS` from
+`pii.py`, which requires an explicit verification phrase (`dob`, `date of
+birth`, `pan ending`, `otp`, etc.). A bare date is not one of those patterns.
+
+**What failed:** The test expected PASS (no finding), but the detector
+correctly flagged the PAN disclosure at turn 2 because the customer's turn 1
+didn't match any verification pattern. The detector is doing exactly what it
+was designed to do.
+
+**Diagnosis:** The test fixture conflated "the customer gave information that
+looks like a DOB" with "the customer said the word DOB." Phase 2 Tier 1 is
+deterministic pattern-matching; a bare date is not a strong identity proof
+(too common), and requiring an explicit verification phrase is a deliberate,
+strict choice. The semantic tier (Tier 2) can recognize paraphrased
+verification; Tier 1 cannot.
+
+**Fix:** The test fixture now says `"My DOB is 15 August 1990."` — the
+verification pattern `"dob"` matches. The detector is unchanged.
+
+**Prevention:** Test fixtures must speak in patterns the detector actually
+understands. When a test fails, the first question is "does the fixture
+exercise the detector's domain?" — not "let me loosen the detector." A
+loosened pattern (matching any 4-digit year) would create false positives
+(any year mentioned anywhere would count as verification).
+
+
+---
+
+## Entry 017 — 2026-12-03 — Registered detector left in RESERVED_PARAM_MODELS
+
+**What happened:** After committing `pii.spoken_without_verification` as a
+detector (2.3.3), the gate failed:
+RuntimeError: registered detectors with no PARAM_MODELS entry:
+['pii.spoken_without_verification']
+
+text
+
+**Why:** The detector was registered by importing `pii.py` in
+`tier1/__init__.py`, but `pii.spoken_without_verification` was still in
+`RESERVED_PARAM_MODELS`, not `PARAM_MODELS`. The invariant
+`verify_registry_consistency()` correctly caught the mismatch: a registered
+detector without a `PARAM_MODELS` entry.
+
+This was the "promote from RESERVED to PARAM_MODELS" step that I had
+recommended as its own commit but was folded into the detector commit. Single-
+commit bundling is fine, but the promotion is a separate concern and easy to
+half-do.
+
+**Fix:** Moved `"pii.spoken_without_verification": _NoParams` from
+`RESERVED_PARAM_MODELS` to `PARAM_MODELS`.
+
+**Prevention:** When committing a new detector + its registry promotion
+together, grep for the detector name in `policy.py` and verify it appears only
+under `PARAM_MODELS`. The invariant is doing its job — no code change needed
+to catch the next occurrence. But if history were split into separate
+`refactor` commits, the failure would point at a one-file diff (the
+`PARAM_MODELS` move) instead of a multi-file commit.
