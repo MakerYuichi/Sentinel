@@ -157,12 +157,9 @@ def test_registry_consistency_catches_model_without_detector():
 
 # ---------- policy completeness: Phase-2 gate ----------
 
-@pytest.mark.xfail(
-    reason="Phase 2.3-2.5 add the remaining detectors; policy.yaml references "
-           "them before they exist. Flips to strict at end of Phase 2.",
-    strict=True,
-)
 def test_policy_is_complete():
+    """Every tier1: name in policy.yaml is a registered detector.
+    Phase 2.5 closed this: 12/12 rules now have detectors."""
     verify_policy_complete(POLICY)
 
 
