@@ -197,3 +197,92 @@ P-ASR-01, P-LAT-01, P-CLOSE-01).
 
 **Prevention:** Keep `test_no_unverified_sources` as a permanent gate. It is
 what forces honest labelling.
+
+---
+
+## Entry 008 — 2026-12-03 — `dev.sh lock` failed: pip write permissions under `--user`
+
+**What the AI did:** After adding `--user "$(id -u):$(id -g)"` to the
+`lock` container (Entry 006), `pip install pip-tools` failed:
+ERROR: Could not install packages due to an OSError: [Errno 13] Permission denied: '/.local'
+
+
+**Why it's wrong:** Two requirements conflict in one command:
+1. The lockfile is written to a bind-mounted host directory and should be
+   owned by the host user → requires `--user $(id -u):$(id -g)`.
+2. `pip install` needs a writable target. System site-packages is
+   root-owned; `~/.local` doesn't exist for an unregistered UID.
+
+`--user` on Docker + pip's own `--user` semantics both tried `~/.local`,
+which doesn't exist and can't be created under `/`.
+
+**Diagnosis:** One `--user` for Docker, one for pip. Disentangling them needs
+either (a) `sudo chown` after the fact — rejected because it's a Linux-only
+footgun, or (b) install pip-tools to a writable path and run it from there.
+
+**Fix:** Install with `pip install --target=/tmp/pip-tools`, invoke via
+`python -m piptools`. `/tmp` is per-container, writable by any UID,
+ephemeral with `--rm`. Container still runs as `--user`, so the lockfile
+is owned by the host user.
+
+**Prevention:** Never combine `docker run --user <non-root>` with
+`pip install` to system site-packages. Use `--target` into `/tmp`, or build
+a dedicated locker image with pip-tools pre-installed as root.
+
+---
+
+## Entry 009 — 2026-12-03 — pip-tools 7.4.1 vs pip 26.2: `stdlib_pkgs` ImportError
+
+**What the AI did:** After Entry 008's `--target` fix, `./dev.sh lock` failed:
+ImportError: cannot import name 'stdlib_pkgs' from 'pip._internal.utils.compat'
+(/tmp/pip-tools/pip/_internal/utils/compat.py)
+
+
+**Why it's wrong:** `--target` installs pip-tools **and its transitive deps**
+into `/tmp`. pip-tools 7.4.1 declares `pip` as a dependency; with no pin, a
+recent pip (26.2+) landed there. pip 26.2 **removed** `stdlib_pkgs` from
+`pip._internal.utils.compat`, and pip-tools 7.4.1 imports it unconditionally
+in `piptools/sync.py`.
+
+**Diagnosis:** Every tool in a reproducibility-critical pipeline must be
+pinned, **including its private dependencies**. This is the same lesson as
+Entry 006 (unpinned pip-tools) applied one layer down.
+
+**Fix attempt:** Added `'pip<26.2'` to the `pip install --target` line.
+
+**Why that fix was incomplete:** it installed pip<26.2 into `/tmp`, but
+`python -m piptools` runs against the **system pip** (26.1.2 from the base
+image), not the one in `/tmp`. The pin was installed but never used.
+
+---
+
+## Entry 010 — 2026-12-03 — pip-tools 7.4.1 vs pip 26.0: `allow_all_prereleases` AttributeError
+
+**What the AI did:** After Entry 009's `pip<26.2` pin, `./dev.sh lock` failed
+with a third error:
+AttributeError: 'PackageFinder' object has no attribute 'allow_all_prereleases'
+in /tmp/pip-tools/piptools/scripts/compile.py
+
+**Why it's wrong:** pip 26.0 **removed** `allow_all_prereleases` from
+`PackageFinder` (replaced by a `release_control` API). pip-tools 7.4.1 calls
+it unconditionally.
+
+**Diagnosis:** This confirmed the diagnosis from Entry 009: `--target` cannot
+fix a system-dependency mismatch. `python -m piptools` uses system pip
+regardless of what's in `/tmp`. The system pip and pip-tools must be a
+**compatible pair**, installed together.
+
+**Fix:** Chose Combo B — pin system pip to a version pip-tools 7.4.1 supports,
+and pin both together in `dev.sh`:
+- `SENTINEL_PIP_VERSION=24.3.1`
+- `PIP_TOOLS_VERSION=7.4.1`
+
+The lock container now installs `'pip==24.3.1'` and `'pip-tools==7.4.1'`
+into `/tmp/pip-tools`, then invokes `python -m piptools`. Because both are
+matched and **both are installed into the target** (not mixed with system),
+the API surface is consistent.
+
+**Prevention:** When a tool wraps another tool's internals, the versions
+must be **matched as a pair**. Pin both, upgrade them together, never
+independently. Add a comment in `dev.sh` explaining the pin, so the next
+person doesn't "helpfully" bump one.

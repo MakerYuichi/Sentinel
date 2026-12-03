@@ -19,8 +19,9 @@ set -euo pipefail
 
 IMAGE="${SENTINEL_IMAGE:-sentinel:dev}"
 BASE_IMAGE="python:3.11.9-slim-bookworm"
-PIP_TOOLS_VERSION="7.4.1"
 SENTINEL_PLATFORM="${SENTINEL_PLATFORM:-linux/amd64}"
+SENTINEL_PIP_VERSION="${SENTINEL_PIP_VERSION:-24.3.1}"
+PIP_TOOLS_VERSION="${PIP_TOOLS_VERSION:-7.4.1}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT"
@@ -73,9 +74,14 @@ case "$cmd" in
     docker run --rm \
       --user "$(id -u):$(id -g)" \
       --platform "$SENTINEL_PLATFORM" \
+      -e PYTHONPATH=/tmp/pip-tools \
+      -e HOME=/tmp \
       -v "$REPO_ROOT":/app -w /app "$BASE_IMAGE" \
-      sh -c "pip install --quiet --no-cache-dir 'pip-tools==${PIP_TOOLS_VERSION}' && \
-             pip-compile --generate-hashes --output-file=requirements.lock requirements.in"
+      sh -c "pip install --quiet --no-cache-dir --target=/tmp/pip-tools \
+               'pip==${SENTINEL_PIP_VERSION}' 'pip-tools==${PIP_TOOLS_VERSION}' && \
+             python -m piptools compile --generate-hashes \
+               --cache-dir /tmp/pip-tools-cache \
+               --output-file=requirements.lock requirements.in"
     ;;
 
   run)
