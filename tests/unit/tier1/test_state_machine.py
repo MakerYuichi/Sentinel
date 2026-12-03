@@ -252,3 +252,37 @@ def test_no_distress_or_request_is_vacuous():
         make_turn(2, speaker="agent", start=3.0, end=4.0, text="Your EMI is due."),
     ])
     assert escalation_on_request_or_distress(call, params={}) == []
+
+# ---- P-CLOSE-01: closing_present ----
+from sentinel.tier1.state_machine import closing_present
+
+
+@pytest.mark.rule("P-CLOSE-01", case="pass")
+def test_closing_present():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Your EMI is due on the 5th."),
+        make_turn(1, speaker="customer", start=2.0, end=3.0, text="Ok."),
+        make_turn(2, speaker="agent", start=3.0, end=5.0,
+                  text="Thank you for your time. Have a good day."),
+    ])
+    assert closing_present(call, params={}) == []
+
+
+@pytest.mark.rule("P-CLOSE-01", case="fail")
+def test_no_closing():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Your EMI is due on the 5th."),
+        make_turn(1, speaker="customer", start=2.0, end=3.0, text="Ok."),
+        make_turn(2, speaker="agent", start=3.0, end=4.0, text="So that's the status."),
+    ])
+    findings = closing_present(call, params={})
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-CLOSE-01"
+    assert findings[0].evidence[0].turn_idx == 2
+
+
+def test_no_agent_turns_vacuous():
+    call = make_call(turns=[
+        make_turn(0, speaker="customer", text="hello"),
+    ])
+    assert closing_present(call, params={}) == []

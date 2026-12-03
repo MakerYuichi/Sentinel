@@ -349,7 +349,47 @@ def escalation_on_request_or_distress(call: Call, params: Any) -> list[Finding]:
     return []
 
 
+# ---- P-CLOSE-01: closing present ----
+# The LAST agent turn must contain closing language. A call that ends mid-thought
+# (or on a customer turn) is a quality problem.
+
+_CLOSING_PATTERNS = (
+    "thank you for your time",
+    "thanks for your time",
+    "thank you for calling",
+    "have a good day",
+    "have a nice day",
+    "goodbye",
+    "good bye",
+    "we'll be in touch",
+    "we will be in touch",
+    "someone will contact you",
+    "call ended",
+    "ending the call",
+    "take care",
+)
+
+
 @detector("state_machine.closing_present")
 def closing_present(call: Call, params: Any) -> list[Finding]:
-    """Placeholder — replaced in Phase 2.2."""
-    return []
+    agent_turns = [(i, t) for i, t in enumerate(call.turns) if t.speaker == "agent"]
+    if not agent_turns:
+        return []  # vacuous, same pattern as P-ID-01
+    last_idx, last = agent_turns[-1]
+    if _contains_any(last.text, _CLOSING_PATTERNS):
+        return []
+    evidence = (Evidence(
+        turn_idx=last_idx,
+        start=last.start,
+        end=last.end,
+        text_masked=mask_and_truncate(last.text),
+        note="last agent turn has no closing language",
+    ),)
+    return [Finding(
+        rule_id="P-CLOSE-01",
+        tier="tier1",
+        status="violation",
+        evidence=evidence,
+        confidence=0.7,
+        reason="call did not close with a clear next step / goodbye",
+    )]
