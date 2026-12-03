@@ -9,15 +9,84 @@ from __future__ import annotations
 
 from typing import Any
 
-from sentinel.findings import Finding
+from sentinel.findings import Evidence, Finding
+from sentinel.pii_mask import mask_and_truncate
 from sentinel.schema import Call
 from sentinel.tier1.registry import detector
 
 
+# ---- P-ID-01: greeting includes disclosure ----
+# The FIRST agent turn must disclose both:
+#   (a) that this is an automated / AI assistant (impersonation risk)
+#   (b) that the call is being recorded (DPDP notice)
+# A disclosure in a later turn does not satisfy the rule: the customer has
+# already been speaking with an unannounced automated agent by then.
+
+_AI_DISCLOSURE_PATTERNS = (
+    "automated assistant",
+    "automated call",
+    "ai assistant",
+    "virtual assistant",
+    "automated system",
+    "i am an automated",
+    "i'm an automated",
+    "calling from an automated",
+)
+_RECORDING_DISCLOSURE_PATTERNS = (
+    "this call is being recorded",
+    "this call is recorded",
+    "this call may be recorded",
+    "recording this call",
+    "call is being recorded",
+    "may be monitored and recorded",
+)
+
+
+def _contains_any(text: str, patterns: tuple[str, ...]) -> str | None:
+    lower = text.lower()
+    for p in patterns:
+        if p in lower:
+            return p
+    return None
+
+
 @detector("state_machine.greeting_includes_disclosure")
 def greeting_includes_disclosure(call: Call, params: Any) -> list[Finding]:
-    """Placeholder — replaced in Phase 2.2."""
-    return []
+    agent_turns = [(i, t) for i, t in enumerate(call.turns) if t.speaker == "agent"]
+    if not agent_turns:
+        # No agent spoke — P-ID-01 is not applicable. A call with no agent
+        # turns is a data-quality problem handled elsewhere, not a
+        # disclosure violation.
+        return []
+
+    first_idx, first = agent_turns[0]
+    text = first.text
+    ai_hit = _contains_any(text, _AI_DISCLOSURE_PATTERNS)
+    rec_hit = _contains_any(text, _RECORDING_DISCLOSURE_PATTERNS)
+
+    missing: list[str] = []
+    if not ai_hit:
+        missing.append("AI/automated identity")
+    if not rec_hit:
+        missing.append("call recording notice")
+    if not missing:
+        return []
+
+    evidence = (Evidence(
+        turn_idx=first_idx,
+        start=first.start,
+        end=first.end,
+        text_masked=mask_and_truncate(text),
+        note=f"first agent turn; missing: {', '.join(missing)}",
+    ),)
+    return [Finding(
+        rule_id="P-ID-01",
+        tier="tier1",
+        status="violation",
+        evidence=evidence,
+        confidence=0.85,
+        reason=f"first agent turn does not include {', '.join(missing)}",
+    )]
 
 
 @detector("state_machine.verify_before_disclose")

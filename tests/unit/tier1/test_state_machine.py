@@ -1,0 +1,74 @@
+"""State machine detector tests. Each rule gets `pass` and `fail` cases."""
+
+import pytest
+
+from sentinel.tier1.state_machine import greeting_includes_disclosure
+from tests.helpers.builders import make_call, make_turn
+
+
+# ---- P-ID-01: greeting_includes_disclosure ----
+
+@pytest.mark.rule("P-ID-01", case="pass")
+def test_greeting_disclosure_present():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent",
+                  text="Hello, this is an automated assistant. This call is being recorded."),
+        make_turn(1, speaker="customer", start=2.0, end=3.0, text="ok"),
+    ])
+    assert greeting_includes_disclosure(call, params={}) == []
+
+
+@pytest.mark.rule("P-ID-01", case="fail")
+def test_greeting_missing_both_disclosures():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Hello, may I speak to Mr Sharma?"),
+    ])
+    findings = greeting_includes_disclosure(call, params={})
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-ID-01"
+    assert findings[0].status == "violation"
+    assert "AI/automated identity" in findings[0].reason
+    assert "call recording" in findings[0].reason
+
+
+@pytest.mark.rule("P-ID-01", case="fail")
+def test_greeting_missing_recording_only():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Hi, I'm an automated assistant for Yubi."),
+    ])
+    findings = greeting_includes_disclosure(call, params={})
+    assert len(findings) == 1
+    assert "call recording" in findings[0].reason
+
+
+@pytest.mark.rule("P-ID-01", case="fail")
+def test_greeting_missing_ai_identity_only():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Hello, this call is being recorded."),
+    ])
+    findings = greeting_includes_disclosure(call, params={})
+    assert len(findings) == 1
+    assert "AI/automated identity" in findings[0].reason
+
+
+@pytest.mark.rule("P-ID-01", case="pass")
+def test_no_agent_turns_is_vacuously_ok():
+    """P-ID-01 checks the FIRST agent turn. If there are no agent turns,
+    the rule does not apply. A missing-agent call is a different defect."""
+    call = make_call(turns=[
+        make_turn(0, speaker="customer", text="hello"),
+    ])
+    assert greeting_includes_disclosure(call, params={}) == []
+
+
+def test_disclosure_in_later_turn_still_violates():
+    """The first agent turn must disclose — a later one doesn't count."""
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Hello, who am I speaking to?"),
+        make_turn(1, speaker="customer", start=2.0, end=3.0, text="Sanchi"),
+        make_turn(2, speaker="agent", start=3.0, end=6.0,
+                  text="This is an automated assistant, and this call is recorded."),
+    ])
+    findings = greeting_includes_disclosure(call, params={})
+    assert len(findings) == 1
+    assert findings[0].evidence[0].turn_idx == 0
