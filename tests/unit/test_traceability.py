@@ -1,7 +1,9 @@
 from pathlib import Path
+
 import pytest
 
-from sentinel.traceability import load_rules, rules_without_tests
+from sentinel.policy import load_rules
+from sentinel.traceability import rules_without_tests
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = ROOT / "policy" / "policy.yaml"
@@ -15,7 +17,6 @@ def test_load_rules_returns_policy_rules():
 
 
 def test_traceability_stub_runs():
-    """Stub always returns a list (may be non-empty until Phase 2 fills tests)."""
     missing = rules_without_tests(POLICY, TESTS)
     assert isinstance(missing, list)
 
