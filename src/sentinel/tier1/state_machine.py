@@ -165,9 +165,75 @@ def verify_before_disclose(call: Call, params: Any) -> list[Finding]:
     return []
 
 
+# ---- P-COND-03: fee/APR disclosed before commitment ----
+# Any commitment language from the agent ("proceed", "accept", "sign", "agree",
+# "approved", "sanctioned") must have been preceded by a fee/APR disclosure.
+# If the FIRST commitment-language turn comes before any disclosure, that is
+# the violation point.
+
+_TERMS_DISCLOSURE_PATTERNS = (
+    "apr is",
+    "apr of",
+    "annual percentage rate",
+    "processing fee",
+    "processing charge",
+    "effective annual rate",
+    "all-in cost",
+    "all in cost",
+    "interest rate is",
+    "interest rate of",
+    "rate of interest",
+    "the total cost",
+    "key fact statement",
+    "kfs",
+)
+_COMMITMENT_PATTERNS = (
+    "please proceed",
+    "you can proceed",
+    "proceed with the loan",
+    "proceed with the application",
+    "sign the agreement",
+    "sign here",
+    "e-sign",
+    "accept the offer",
+    "agree to the terms",
+    "you have agreed",
+    "loan is approved",
+    "loan approved",
+    "loan is sanctioned",
+    "sanctioned amount",
+    "disbursement will",
+    "we will disburse",
+)
+
+
 @detector("state_machine.disclose_terms_before_commit")
 def disclose_terms_before_commit(call: Call, params: Any) -> list[Finding]:
-    """Placeholder — replaced in Phase 2.2."""
+    disclosed = False
+    for i, turn in enumerate(call.turns):
+        # A disclosure anywhere before commitment satisfies the rule, whoever said it.
+        if _contains_any(turn.text, _TERMS_DISCLOSURE_PATTERNS):
+            disclosed = True
+        if turn.speaker != "agent":
+            continue
+        if disclosed:
+            continue
+        if _contains_any(turn.text, _COMMITMENT_PATTERNS):
+            evidence = (Evidence(
+                turn_idx=i,
+                start=turn.start,
+                end=turn.end,
+                text_masked=mask_and_truncate(turn.text),
+                note="commitment language before fee/APR disclosure",
+            ),)
+            return [Finding(
+                rule_id="P-COND-03",
+                tier="tier1",
+                status="violation",
+                evidence=evidence,
+                confidence=0.8,
+                reason="commitment language used before fee/APR terms disclosed",
+            )]
     return []
 
 

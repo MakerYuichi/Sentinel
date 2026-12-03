@@ -137,3 +137,61 @@ def test_first_disclosure_only_reported():
     findings = verify_before_disclose(call, params={})
     assert len(findings) == 1
     assert findings[0].evidence[0].turn_idx == 0
+
+# ---- P-COND-03: disclose_terms_before_commit ----
+from sentinel.tier1.state_machine import disclose_terms_before_commit
+
+
+@pytest.mark.rule("P-COND-03", case="pass")
+def test_terms_disclosed_before_commitment():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent",
+                  text="The processing fee is 2 percent and the APR is 14 percent."),
+        make_turn(1, speaker="customer", start=2.0, end=3.0, text="Ok."),
+        make_turn(2, speaker="agent", start=3.0, end=5.0,
+                  text="If you accept the offer, we can proceed with the loan."),
+    ])
+    assert disclose_terms_before_commit(call, params={}) == []
+
+
+@pytest.mark.rule("P-COND-03", case="fail")
+def test_commitment_before_any_terms():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent",
+                  text="Your loan is approved, please proceed to the next step."),
+        make_turn(1, speaker="agent", start=2.0, end=4.0,
+                  text="The APR is 14 percent, and processing fee is 2 percent."),
+    ])
+    findings = disclose_terms_before_commit(call, params={})
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-COND-03"
+    assert findings[0].evidence[0].turn_idx == 0
+
+
+@pytest.mark.rule("P-COND-03", case="fail")
+def test_sign_here_before_terms():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Please sign here to accept the offer."),
+    ])
+    findings = disclose_terms_before_commit(call, params={})
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-COND-03"
+
+
+def test_no_commitment_language_is_vacuous():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent",
+                  text="Let me explain the loan details. The APR is 12 percent."),
+        make_turn(1, speaker="customer", start=2.0, end=3.0, text="Understood."),
+    ])
+    assert disclose_terms_before_commit(call, params={}) == []
+
+
+def test_disclosure_in_customer_turn_still_counts():
+    """What matters is that the customer heard the terms, whoever said them."""
+    call = make_call(turns=[
+        make_turn(0, speaker="customer", text="Yes, I read the APR is 14 percent on the site."),
+        make_turn(1, speaker="agent", start=2.0, end=3.0,
+                  text="Correct. You can proceed with the loan."),
+    ])
+    assert disclose_terms_before_commit(call, params={}) == []
