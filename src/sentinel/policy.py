@@ -63,13 +63,13 @@ PARAM_MODELS: dict[str, type[BaseModel]] = {
     "pii.spoken_without_verification": _NoParams,   # 2.3.3
     "metadata.call_window": TimeWindowParams,
     "metadata.language_match": _NoParams,
+    "asr.low_confidence_guard": AsrGuardParams,
 }
 
 
 # ---------- reserved for detectors arriving in 2.3-2.5 ----------
 # Move each entry into PARAM_MODELS in the commit that registers the detector.
 RESERVED_PARAM_MODELS: dict[str, type[BaseModel]] = {
-    "asr.low_confidence_guard": AsrGuardParams,
     "metadata.latency_and_dead_air": LatencyParams,
 }
 
