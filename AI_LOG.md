@@ -510,3 +510,31 @@ under `PARAM_MODELS`. The invariant is doing its job — no code change needed
 to catch the next occurrence. But if history were split into separate
 `refactor` commits, the failure would point at a one-file diff (the
 `PARAM_MODELS` move) instead of a multi-file commit.
+
+---
+
+## Entry 018 — 2026-12-03 — AST-scan chosen over pytest collection for coverage gate
+
+**What the AI did (original design):** The first attempt at the rule-coverage
+gate collected `@pytest.mark.rule` markers via `pytest_collection_modifyitems`
+in `conftest.py`, storing them in a module-global dict that the meta test
+imported.
+
+**Why it's wrong:** The dict is populated only by *collected* tests. If the
+gate is run with `-k`, `--deselect`, or the meta test file alone, other tests
+aren't collected — every rule appears uncovered, and the gate produces a
+**false failure**. Importing a mutable dict from `conftest` is also fragile
+(conftest is a plugin, not a module with stable exports).
+
+**Diagnosis:** The coverage check must be **independent of pytest's collection
+behavior**. It's asking "does a marker exist in the source tree?", not "was
+this test collected in this run?".
+
+**Fix:** AST-scan every `test_*.py` under `tests/` with the `ast` module.
+Extract decorator nodes whose `func.attr == "rule"`, read `case=` keyword.
+This is collection-independent — the gate is honest regardless of how pytest
+is invoked.
+
+**Prevention:** Meta-tests that check what tests *exist* must read source, not
+rely on what a particular run happened to collect. Same reasoning as a linter
+scanning a file vs an interpreter executing it.
