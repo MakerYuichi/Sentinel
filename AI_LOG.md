@@ -286,3 +286,163 @@ the API surface is consistent.
 must be **matched as a pair**. Pin both, upgrade them together, never
 independently. Add a comment in `dev.sh` explaining the pin, so the next
 person doesn't "helpfully" bump one.
+
+---
+
+## Entry 011 — 2026-12-03 — Aadhaar regex prefix vs test fixtures
+
+**What the AI did:** After fixing the CARD-before-AADHAAR ordering (reported
+in the previous test run), the PII test failed on three cases:
+FAILED test_mask_replaces_known_pii[aadhaar 1234 5678 9012 yes]
+FAILED test_mask_replaces_known_pii[aadhaar 123456789012 yes]
+FAILED test_aadhaar_not_matched_as_phone_prefix
+
+The pattern required `[2-9]` as the first digit, but the test fixtures used
+`1234...` (first digit `1`).
+
+**Why it's wrong:** Two problems in the AI's suggestion:
+1. The regex `\b[2-9]\d{3}...` is **correct** — real Aadhaar numbers start
+   with 2–9 (UIDAI spec).
+2. The **test data** was written by the AI in the previous message as
+   `1234 5678 9012`, which is not valid Aadhaar. Fixing the regex to match
+   `1`-prefixed 12-digit numbers would create false positives (any 12-digit
+   account, loan ID, transaction ref would be masked as `<AADHAAR>`,
+   indistinguishable from real PII in the audit log).
+
+**Diagnosis:** The AI suggested a correct regex and incorrect test fixtures
+in the same message, without cross-checking. The failure mode was visible
+immediately (`assert '<AADHAAR>' in out` failed), and the fix is unambiguous:
+keep the regex, fix the fixtures.
+
+**Fix:** Updated the Aadhaar test fixtures to valid-shaped numbers
+(`2345 6789 0123`, `234567890123`). The regex is unchanged.
+
+**Prevention:** Test fixtures must represent **valid inputs** for the rule
+under test. When a regex is stricter than a fixture allows, the fixture is
+wrong, not the regex. State this in `test_pii_mask.py` as a comment above the
+Aadhaar fixtures so future readers don't "helpfully" loosen the pattern.
+
+---
+
+## Entry 012 — 2026-12-03 — `verify_registry` conflated two invariants
+
+**What the AI did:** Wrote `verify_registry(policy_path)` as a single function
+that raised if any `tier1:` name in policy.yaml was not a registered detector.
+In 2.1c, only 5 state-machine detectors were registered (as stubs) — the other
+7 detectors (`asr.*`, `metadata.*`, `phrases.*`, `pii.*`) were scheduled for
+2.3-2.5. So `./dev.sh gate` failed with:
+RuntimeError: policy references unregistered detectors:
+['asr.low_confidence_guard', 'metadata.call_window', ...]
+
+**Why it's wrong:** Two invariants were conflated:
+1. **Structural consistency** (must always hold): every registered detector
+   has a PARAM_MODELS entry, and vice versa. This is what protects the
+   registry from partial entries.
+2. **Policy completeness** (must hold at *phase-end*): every tier1: name in
+   policy.yaml is registered. Before 2.2-2.5, this is intentionally false —
+   the policy references detectors that haven't been written yet.
+
+A single function that checks both makes Phase 2 unbuildable until all
+detectors exist. That's the opposite of "phase 2 is done when this passes."
+
+**Secondary bug:** `load_rules()` ran `_param_model_for()` before the
+registered-vs-referenced check, so a typo'd detector name in a synthetic
+policy failed with a confusing "no PARAM_MODELS entry" error instead of
+"unknown detector."
+
+**Fix:**
+- Split into `verify_registry_consistency()` (always runs, structural invariant)
+  and `verify_policy_complete(policy_path)` (phase-end gate).
+- Move the "is this detector registered?" check into `load_rules` so typos in
+  synthetic policies fail with a clear `KeyError` naming the unknown detector.
+- Tests updated: `test_registry_consistency` (always passes) and
+  `test_policy_is_complete` (xfail(strict) until end of Phase 2).
+
+**Prevention:** Any check the phased plan calls a "gate" must be scoped to
+what the current phase promises. Split always-true invariants from
+end-of-phase gates. Never let a future-phase's expectation block the
+current phase's commit.
+
+
+## Entry 013 — 2026-12-03 — Tests that "always pass" don't test anything
+
+**What the AI did:** Split `verify_registry` into `verify_registry_consistency`
+and `verify_policy_complete` (Entry 013), then wrote a test
+`test_registry_consistency` whose only assertion was "call this function and
+don't raise." That test **cannot detect a regression** — it passes whether or
+not the function is correct.
+
+Additionally, `load_rules()` was changed to raise on any unregistered detector,
+which broke every test that calls `load_rules(POLICY)` — the policy file is
+complete, so every rule whose detector hasn't been written yet caused a
+`KeyError`. Tests didn't just fail; they **errored during collection**.
+
+**Diagnosis:** Two distinct design errors:
+1. A test with no negative case is a smoke test at best — it catches "function
+   missing", not "function wrong". Tests must feed adversarial input and check
+   the error path, or they're not testing.
+2. `load_rules` was made to check the registry — but the registry is
+   intentionally incomplete until 2.5. The policy file is not.
+
+**Fix:**
+- `load_rules` stores `params=None` for detectors without a PARAM_MODELS entry;
+  it no longer checks the registry at all. `verify_policy_complete` is the
+  only place that does.
+- `test_registry_consistency` was joined by two tests that inject a fault
+  (pop a PARAM_MODELS entry; add an orphan entry) and assert the function
+  raises — those tests fail if the invariant check regresses.
+- Config-validation tests use `pytest.skip` when the required detector isn't
+  yet registered; they become hard assertions at 2.5.
+- `test_policy_is_complete` is `xfail(strict=True)` today and will be a hard
+  gate at the end of Phase 2. That's the honest expression of "this gate is
+  not yet passing by design."
+
+**Prevention:** Every test must have a **failure mode**. If you can't describe
+how the test would fail when the code is wrong, it isn't a test. For
+invariant-checking functions, write one test with valid input (must pass) and
+at least one test that injects the violated condition (must raise).
+
+---
+
+## Entry 014 — 2026-12-03 — `load_rules` shouldn't check the registry; tests must have failure modes
+
+**What the AI did:** Entry 012 split `verify_registry` into two functions but
+made `load_rules()` raise on any unregistered detector. That broke every test
+that calls `load_rules(POLICY)` — the policy file is complete, but 7 detectors
+aren't written yet, so tests **errored during collection** (not just failed).
+
+The test file also contained `test_registry_consistency` whose only assertion
+was "call this function and don't raise" — a test with no failure mode.
+
+**Why it's wrong:** Two design errors:
+1. `load_rules` is a **file validator**. Whether the referenced detector is
+   registered is a *registry* concern. Conflating them means the policy can't
+   be parsed until every detector exists.
+2. Tests without negative cases are smoke tests, not tests. They catch "function
+   missing", not "function wrong".
+
+**Diagnosis:** The AI's previous fix (Entry 012) over-corrected: it moved the
+registry check into `load_rules` instead of leaving it solely in
+`verify_policy_complete`. And the test rewrite (Entry 013) added fault-injection
+tests but left one "always passes" case in place.
+
+**Fix:**
+- Introduced `RESERVED_PARAM_MODELS` — planned detectors (2.3–2.5) whose param
+  models live alongside their eventual registration. `load_rules` validates
+  `config:` against `PARAM_MODELS` **or** `RESERVED_PARAM_MODELS`; unknown
+  detectors get `params=None` (never raise).
+- `verify_registry_consistency()` now checks only `PARAM_MODELS` (implemented
+  detectors) — always a hard invariant.
+- `verify_policy_complete(policy_path)` is the *only* place that compares
+  referenced vs. registered.
+- Test rewrite: every test has a **failure mode**. `test_registry_consistency`
+  was joined by `test_registry_consistency_catches_detector_without_model` and
+  `test_registry_consistency_catches_model_without_detector` (fault injection).
+  `test_policy_is_complete` is `xfail(strict=True)` and will fire when complete.
+
+**Prevention:** Two rules:
+1. Loaders validate their *own* input. Cross-cutting invariants live in
+   dedicated functions.
+2. **Every test must fail if the code is wrong.** If you can't describe the
+   failure mode, it isn't a test. For invariant checks, pair a happy-path test
+   with at least one that injects the violated condition.
