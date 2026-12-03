@@ -107,3 +107,33 @@ def test_rule_marker_accepted_by_conftest():
     """Presence of this test proves the marker contract compiles.
     2.2-2.5 will use real detectors; here we prove conftest validates args."""
     assert True
+
+# ---------- Fail-closed path (rule 2 from the brief) ----------
+
+def test_uncertain_finding_alone_becomes_review():
+    """The ASR guard's uncertain finding alone must produce REVIEW, not PASS."""
+    r = ingest(_raw())
+    v = aggregate(r, [_uncertain(rule_id="P-ASR-01")])
+    assert v.status == "REVIEW"
+    assert "P-ASR-01" in v.reason
+
+
+def test_violation_plus_uncertain_is_violation():
+    """An explicit violation outranks uncertainty — don't downgrade."""
+    r = ingest(_raw())
+    v = aggregate(r, [_uncertain(rule_id="P-ASR-01"), _violation(rule_id="P-ID-01")])
+    assert v.status == "VIOLATION"
+
+
+def test_low_confidence_call_cannot_pass():
+    """End-to-end: a call with a low-ASR turn + no other findings → REVIEW."""
+    from sentinel.policy import AsrGuardParams
+    from sentinel.tier1.asr import low_confidence_guard
+    from sentinel.ingest import ingest
+
+    raw = _raw()
+    raw["turns"][0]["asr_conf"] = 0.4
+    result = ingest(raw)
+    findings = low_confidence_guard(result.call, AsrGuardParams(confidence_floor=0.6))
+    verdict = aggregate(result, findings)
+    assert verdict.status == "REVIEW"
