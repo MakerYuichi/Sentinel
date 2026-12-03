@@ -2,10 +2,11 @@
 # Sentinel dev wrapper — Docker-only, no host Python.
 #
 # Usage:
-#   ./dev.sh build            # build sentinel:dev image
-#   ./dev.sh test             # run pytest inside the image (the gate)
+#   ./dev.sh build            # build sentinel:dev image (pinned, linux/amd64)
+#   ./dev.sh test             # run pytest against the *baked* image
+#   ./dev.sh dtest            # run pytest against *bind-mounted* source (dev loop)
 #   ./dev.sh shell            # interactive bash inside the image
-#   ./dev.sh lock             # regenerate requirements.lock in a throwaway container
+#   ./dev.sh lock             # regenerate requirements.lock (pinned pip-tools)
 #   ./dev.sh gate             # build + test (what CI/grader runs)
 #   ./dev.sh clean            # remove sentinel:dev image + __pycache__
 #   ./dev.sh run              # Phase 4 placeholder (end-to-end audit)
@@ -18,34 +19,49 @@ set -euo pipefail
 
 IMAGE="${SENTINEL_IMAGE:-sentinel:dev}"
 BASE_IMAGE="python:3.11.9-slim-bookworm"
+PIP_TOOLS_VERSION="7.4.1"
+SENTINEL_PLATFORM="${SENTINEL_PLATFORM:-linux/amd64}"
 
-# All commands assume CWD is the repo root.
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT"
 
-# Friendly error if Docker isn't running.
+cmd="${1:-help}"
+
+if [ "$cmd" = "help" ] || [ "$cmd" = "-h" ] || [ "$cmd" = "--help" ]; then
+  sed -n '2,16p' "$0" | sed 's/^# \?//'
+  exit 0
+fi
+
 if ! docker info >/dev/null 2>&1; then
   echo "ERROR: Docker is not running. Start Docker Desktop and retry." >&2
   exit 1
 fi
 
-cmd="${1:-help}"
-
 case "$cmd" in
   build)
-    docker build -t "$IMAGE" .
+    docker build --platform "$SENTINEL_PLATFORM" -t "$IMAGE" .
     ;;
 
   test)
     shift
-    docker run --rm -t "$IMAGE" \
-      pytest -v --tb=short --color=yes "$@"
+    if [ -t 0 ]; then
+      docker run --rm -t "$IMAGE" pytest "$@"
+    else
+      docker run --rm "$IMAGE" pytest "$@"
+    fi
+    ;;
+
+  dtest)
+    shift
+    if [ -t 0 ]; then
+      docker run --rm -t -v "$REPO_ROOT":/app -w /app "$IMAGE" pytest "$@"
+    else
+      docker run --rm -v "$REPO_ROOT":/app -w /app "$IMAGE" pytest "$@"
+    fi
     ;;
 
   gate)
-    if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-      ./dev.sh build
-    fi
+    ./dev.sh build
     ./dev.sh test
     ;;
 
@@ -54,8 +70,11 @@ case "$cmd" in
     ;;
 
   lock)
-    docker run --rm -v "$REPO_ROOT":/app -w /app "$BASE_IMAGE" \
-      sh -c "pip install --quiet --no-cache-dir pip-tools && \
+    docker run --rm \
+      --user "$(id -u):$(id -g)" \
+      --platform "$SENTINEL_PLATFORM" \
+      -v "$REPO_ROOT":/app -w /app "$BASE_IMAGE" \
+      sh -c "pip install --quiet --no-cache-dir 'pip-tools==${PIP_TOOLS_VERSION}' && \
              pip-compile --generate-hashes --output-file=requirements.lock requirements.in"
     ;;
 
@@ -74,12 +93,7 @@ case "$cmd" in
     find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
     ;;
 
-  help|-h|--help)
-    sed -n '2,20p' "$0" | sed 's/^# \?//'
-    ;;
-
   *)
-    # Pass-through: e.g. ./dev.sh python -m pytest tests/unit/test_schema.py -v
     docker run --rm -v "$REPO_ROOT":/app -w /app "$IMAGE" "$@"
     ;;
 esac
