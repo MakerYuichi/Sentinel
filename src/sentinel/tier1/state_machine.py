@@ -89,9 +89,79 @@ def greeting_includes_disclosure(call: Call, params: Any) -> list[Finding]:
     )]
 
 
+# ---- P-ID-02: identity verification before account details ----
+# Any agent turn that discloses account information (balance, outstanding,
+# amount due, loan account number, EMI) must be preceded by a customer turn
+# that verifies identity (DOB, last-4, PAN ending, Aadhaar ending, OTP, PIN).
+# If the *first* account-detail turn has no preceding verification turn, that
+# is the violation point — the customer's information was spoken before they
+# were verified.
+
+_ACCOUNT_DETAIL_PATTERNS = (
+    "outstanding balance",
+    "your balance",
+    "balance is",
+    "you owe",
+    "amount due",
+    "amount payable",
+    "loan account",
+    "outstanding amount",
+    "emi of",
+    "emi is",
+    "total due",
+    "overdue amount",
+)
+_VERIFICATION_PATTERNS = (
+    "date of birth",
+    "dob",
+    "last 4",
+    "last four",
+    "last 4 digits",
+    "last four digits",
+    "pan ending",
+    "pan ends with",
+    "aadhaar ending",
+    "aadhaar ends with",
+    "aadhar ending",
+    "aadhar ends with",
+    "otp",
+    "pin number",
+    "the pin",
+    "verify your",
+    "verify identity",
+    "confirm your date",
+    "confirm your dob",
+)
+
+
 @detector("state_machine.verify_before_disclose")
 def verify_before_disclose(call: Call, params: Any) -> list[Finding]:
-    """Placeholder — replaced in Phase 2.2."""
+    # Walk turns in order. Track whether a customer turn has verified identity.
+    verified = False
+    for i, turn in enumerate(call.turns):
+        if turn.speaker == "customer":
+            if _contains_any(turn.text, _VERIFICATION_PATTERNS):
+                verified = True
+            continue
+        # agent turn
+        if verified:
+            continue
+        if _contains_any(turn.text, _ACCOUNT_DETAIL_PATTERNS):
+            evidence = (Evidence(
+                turn_idx=i,
+                start=turn.start,
+                end=turn.end,
+                text_masked=mask_and_truncate(turn.text),
+                note="account details before any identity-verification customer turn",
+            ),)
+            return [Finding(
+                rule_id="P-ID-02",
+                tier="tier1",
+                status="violation",
+                evidence=evidence,
+                confidence=0.85,
+                reason="account details disclosed before identity verification",
+            )]
     return []
 
 

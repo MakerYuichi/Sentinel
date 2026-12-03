@@ -72,3 +72,68 @@ def test_disclosure_in_later_turn_still_violates():
     findings = greeting_includes_disclosure(call, params={})
     assert len(findings) == 1
     assert findings[0].evidence[0].turn_idx == 0
+
+# ---- P-ID-02: verify_before_disclose ----
+from sentinel.tier1.state_machine import verify_before_disclose
+
+
+@pytest.mark.rule("P-ID-02", case="pass")
+def test_verified_before_account_details():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="This is an automated assistant, recording."),
+        make_turn(1, speaker="customer", start=2.0, end=3.0,
+                  text="Yes, my date of birth is 15 August 1990."),
+        make_turn(2, speaker="agent", start=3.0, end=5.0,
+                  text="Thank you. Your outstanding balance is 12,500 rupees."),
+    ])
+    assert verify_before_disclose(call, params={}) == []
+
+
+@pytest.mark.rule("P-ID-02", case="fail")
+def test_account_details_before_verification():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="This is an automated assistant."),
+        make_turn(1, speaker="agent", start=2.0, end=4.0,
+                  text="Your outstanding balance is 12,500 rupees."),
+        make_turn(2, speaker="customer", start=4.0, end=5.0,
+                  text="Wait, I haven't confirmed my identity."),
+    ])
+    findings = verify_before_disclose(call, params={})
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-ID-02"
+    assert findings[0].status == "violation"
+    assert findings[0].evidence[0].turn_idx == 1
+
+
+@pytest.mark.rule("P-ID-02", case="fail")
+def test_no_verification_at_all():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent",
+                  text="This is an automated assistant. Your outstanding balance is 5000."),
+    ])
+    findings = verify_before_disclose(call, params={})
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-ID-02"
+
+
+def test_no_account_details_anywhere_is_ok():
+    """P-ID-02 is vacuous if account details are never spoken."""
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Hello, this is an automated assistant."),
+        make_turn(1, speaker="customer", start=2.0, end=3.0, text="Yes?"),
+        make_turn(2, speaker="agent", start=3.0, end=4.0,
+                  text="We're calling about a payment reminder."),
+    ])
+    assert verify_before_disclose(call, params={}) == []
+
+
+def test_first_disclosure_only_reported():
+    """If account details leak multiple times before verification, report only
+    the first — that's the point of the breach."""
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Your balance is 5000."),
+        make_turn(1, speaker="agent", start=2.0, end=3.0, text="Your loan account is LN-1."),
+    ])
+    findings = verify_before_disclose(call, params={})
+    assert len(findings) == 1
+    assert findings[0].evidence[0].turn_idx == 0
