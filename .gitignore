@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+
+# Data (added when we actually generate it — Phase 3)
+# data/golden/*.jsonl
+# data/heldout/*.jsonl
