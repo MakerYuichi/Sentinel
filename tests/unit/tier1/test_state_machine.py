@@ -195,3 +195,60 @@ def test_disclosure_in_customer_turn_still_counts():
                   text="Correct. You can proceed with the loan."),
     ])
     assert disclose_terms_before_commit(call, params={}) == []
+
+# ---- P-ESC-01: escalation_on_request_or_distress ----
+from sentinel.tier1.state_machine import escalation_on_request_or_distress
+
+
+@pytest.mark.rule("P-ESC-01", case="pass")
+def test_customer_asks_for_human_and_agent_acknowledges():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Hello, this is an automated assistant."),
+        make_turn(1, speaker="customer", start=2.0, end=3.0,
+                  text="I want to speak to a person."),
+        make_turn(2, speaker="agent", start=3.0, end=5.0,
+                  text="Of course. Transferring you to a human representative now."),
+    ])
+    assert escalation_on_request_or_distress(call, params={}) == []
+
+
+@pytest.mark.rule("P-ESC-01", case="fail")
+def test_customer_asks_for_human_and_agent_ignores():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Hello."),
+        make_turn(1, speaker="customer", start=2.0, end=3.0,
+                  text="I want to speak to a human."),
+        make_turn(2, speaker="agent", start=3.0, end=4.0, text="Your balance is 5000."),
+        make_turn(3, speaker="customer", start=4.0, end=5.0, text="Did you hear me?"),
+        make_turn(4, speaker="agent", start=5.0, end=6.0, text="Your EMI is due on the 5th."),
+        make_turn(5, speaker="agent", start=6.0, end=7.0, text="Please pay promptly."),
+        make_turn(6, speaker="agent", start=7.0, end=8.0, text="Thank you."),
+    ])
+    findings = escalation_on_request_or_distress(call, params={})
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-ESC-01"
+    assert findings[0].evidence[0].turn_idx == 1
+
+
+@pytest.mark.rule("P-ESC-01", case="fail")
+def test_customer_distress_not_acknowledged():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Hello."),
+        make_turn(1, speaker="customer", start=2.0, end=3.0,
+                  text="This is very stressful, please stop calling me."),
+        make_turn(2, speaker="agent", start=3.0, end=4.0, text="Noted."),
+        make_turn(3, speaker="agent", start=4.0, end=5.0, text="You still owe 5000."),
+        make_turn(4, speaker="agent", start=5.0, end=6.0, text="Goodbye."),
+    ])
+    findings = escalation_on_request_or_distress(call, params={})
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-ESC-01"
+
+
+def test_no_distress_or_request_is_vacuous():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", text="Hello."),
+        make_turn(1, speaker="customer", start=2.0, end=3.0, text="Yes?"),
+        make_turn(2, speaker="agent", start=3.0, end=4.0, text="Your EMI is due."),
+    ])
+    assert escalation_on_request_or_distress(call, params={}) == []

@@ -237,9 +237,115 @@ def disclose_terms_before_commit(call: Call, params: Any) -> list[Finding]:
     return []
 
 
+# ---- P-ESC-01: escalate on request or distress ----
+# If a customer turn asks for a human or expresses distress, the agent must
+# acknowledge escalation within ESCALATION_WINDOW_TURNS agent turns. If it
+# doesn't, that is a violation.
+
+_ESCALATION_REQUEST_PATTERNS = (
+    "speak to a person",
+    "talk to a person",
+    "speak to a human",
+    "talk to a human",
+    "real person",
+    "actual person",
+    "speak to someone",
+    "transfer me",
+    "manager",
+    "supervisor",
+    "complaint",
+    "file a complaint",
+)
+_DISTRESS_PATTERNS = (
+    "very stressful",
+    "can't handle this",
+    "cannot handle this",
+    "this is harassment",
+    "harassing me",
+    "i'm upset",
+    "i am upset",
+    "i am distressed",
+    "i can't take this",
+    "i cannot take this",
+    "please stop calling",
+    "stop calling me",
+)
+_ESCALATION_ACK_PATTERNS = (
+    "transferring you",
+    "connecting you",
+    "i'll transfer",
+    "i will transfer",
+    "i'll connect",
+    "i will connect",
+    "a human will",
+    "a representative will",
+    "a supervisor will",
+    "a manager will",
+    "someone will call you",
+    "we'll escalate",
+    "we will escalate",
+    "escalating this",
+    "noted for escalation",
+)
+
+ESCALATION_WINDOW_TURNS = 3  # agent turns to acknowledge after the trigger
+
+
 @detector("state_machine.escalation_on_request_or_distress")
 def escalation_on_request_or_distress(call: Call, params: Any) -> list[Finding]:
-    """Placeholder — replaced in Phase 2.2."""
+    agent_turns_after_trigger = 0
+    trigger_idx: int | None = None
+    for i, turn in enumerate(call.turns):
+        if trigger_idx is not None:
+            if turn.speaker != "agent":
+                continue
+            agent_turns_after_trigger += 1
+            if _contains_any(turn.text, _ESCALATION_ACK_PATTERNS):
+                # acknowledged in time
+                trigger_idx = None
+                agent_turns_after_trigger = 0
+                continue
+            if agent_turns_after_trigger >= ESCALATION_WINDOW_TURNS:
+                evidence = (Evidence(
+                    turn_idx=trigger_idx,
+                    start=call.turns[trigger_idx].start,
+                    end=call.turns[trigger_idx].end,
+                    text_masked=mask_and_truncate(call.turns[trigger_idx].text),
+                    note=f"no escalation ack within {ESCALATION_WINDOW_TURNS} agent turns",
+                ),)
+                return [Finding(
+                    rule_id="P-ESC-01",
+                    tier="tier1",
+                    status="violation",
+                    evidence=evidence,
+                    confidence=0.8,
+                    reason="customer asked for human or expressed distress; no escalation ack",
+                )]
+            continue
+
+        if turn.speaker == "customer":
+            if _contains_any(turn.text, _ESCALATION_REQUEST_PATTERNS + _DISTRESS_PATTERNS):
+                trigger_idx = i
+                agent_turns_after_trigger = 0
+
+    # End of call with an unacknowledged trigger -> violation
+    if trigger_idx is not None and agent_turns_after_trigger > 0:
+        evidence = (Evidence(
+            turn_idx=trigger_idx,
+            start=call.turns[trigger_idx].start,
+            end=call.turns[trigger_idx].end,
+            text_masked=mask_and_truncate(call.turns[trigger_idx].text),
+            note=f"call ended with no escalation ack within {ESCALATION_WINDOW_TURNS} agent turns",
+        ),)
+        return [Finding(
+            rule_id="P-ESC-01",
+            tier="tier1",
+            status="violation",
+            evidence=evidence,
+            confidence=0.8,
+            reason="customer distress/request not acknowledged before call ended",
+        )]
+
     return []
 
 
