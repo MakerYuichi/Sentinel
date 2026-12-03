@@ -51,3 +51,34 @@ context (context was 30.70kB, almost all `.git`).
 
 **Prevention:** README's "Two ways to run" section now lists
 "generate lockfile (Docker)" as the first step, before `docker build`.
+
+
+---
+
+## Entry 003 — 2026-12-03 — `git add scripts/gate.sh` failed (file never created)
+
+**What the AI did:** In the Phase 0 commit plan, the "build: Makefile and gate
+script" commit ran `git add Makefile scripts/gate.sh`, but `scripts/gate.sh`
+had never been created in any earlier step. Git rejected the pathspec, and the
+Makefile sat untracked through the next three commits.
+
+**Why it's wrong:** A commit cannot reference a file that does not exist. The
+Makefile's `gate:` target points at `scripts/gate.sh` — so committing the
+Makefile without the script would ship a broken `make gate`. The plan also
+buried the script in a *commit* block rather than a *create-file* block, which
+is exactly how it got missed.
+
+**Diagnosis:** Plan ordering error. The plan listed the script inside the
+`git add` line instead of as a `mkdir + write + chmod` step before the
+commit. The failure was visible (`fatal: pathspec 'scripts/gate.sh' did not
+match any files`) and `git status` showed `Makefile` untracked — that's the
+signal that should have been caught before the next commit.
+
+**Fix:** Created `scripts/gate.sh` (mkdir + write + chmod), verified
+`make gate` passes (3 passed inside the image), then committed Makefile +
+script together. AI_LOG entry 003 added in this same commit.
+
+**Prevention:** Makefile targets that invoke a path (`./scripts/gate.sh`) now
+have that path created *before* the commit that references it. Added a check:
+`test -x scripts/gate.sh` before committing the Makefile.
+
