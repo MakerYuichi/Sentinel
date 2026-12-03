@@ -113,3 +113,61 @@ def test_unsupported_language():
 def test_case_insensitive_match():
     call = make_call(language="EN")
     assert language_match(call, params=None) == []
+
+# ---- P-LAT-01: latency_and_dead_air ----
+from sentinel.policy import LatencyParams
+from sentinel.tier1.metadata import latency_and_dead_air
+
+
+LAT_PARAMS = LatencyParams(dead_air_max_s=8.0, response_latency_max_s=5.0)
+
+
+@pytest.mark.rule("P-LAT-01", case="pass")
+def test_normal_timing_passes():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", start=0.0, end=3.0, text="hello"),
+        make_turn(1, speaker="customer", start=3.5, end=5.0, text="hi"),
+        make_turn(2, speaker="agent", start=6.0, end=9.0, text="ok"),
+    ])
+    assert latency_and_dead_air(call, LAT_PARAMS) == []
+
+
+@pytest.mark.rule("P-LAT-01", case="fail")
+def test_dead_air_exceeded():
+    # 10s gap between agent turn 0 end and customer turn 1 start
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", start=0.0, end=3.0, text="hello"),
+        make_turn(1, speaker="customer", start=13.0, end=14.0, text="hi"),
+    ])
+    findings = latency_and_dead_air(call, LAT_PARAMS)
+    assert len(findings) == 1
+    assert "dead air" in findings[0].reason
+
+
+@pytest.mark.rule("P-LAT-01", case="fail")
+def test_response_latency_exceeded():
+    # 7s gap between customer end and agent start (> 5s resp, < 8s dead air)
+    call = make_call(turns=[
+        make_turn(0, speaker="customer", start=0.0, end=2.0, text="question"),
+        make_turn(1, speaker="agent", start=9.0, end=12.0, text="answer"),
+    ])
+    findings = latency_and_dead_air(call, LAT_PARAMS)
+    assert len(findings) == 1
+    assert "response latency" in findings[0].reason
+
+
+def test_dead_air_at_boundary_passes():
+    # exactly 8.0s gap -> dead-air passes (<=)
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", start=0.0, end=2.0, text="a"),
+        make_turn(1, speaker="customer", start=10.0, end=11.0, text="b"),
+    ])
+    assert latency_and_dead_air(call, LAT_PARAMS) == []
+
+
+def test_no_turns_vacuous():
+    # single turn -> no pairs -> no findings
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", start=0.0, end=3.0, text="hello"),
+    ])
+    assert latency_and_dead_air(call, LAT_PARAMS) == []

@@ -84,3 +84,52 @@ def language_match(call: Call, params: Any) -> list[Finding]:
         confidence=1.0,
         reason=f"unsupported language {call.language!r}",
     )]
+
+@detector("metadata.latency_and_dead_air")
+def latency_and_dead_air(call: Call, params: Any) -> list[Finding]:
+    dead_max = params.dead_air_max_s
+    resp_max = params.response_latency_max_s
+    findings: list[Finding] = []
+    turns = call.turns
+    for i in range(1, len(turns)):
+        prev = turns[i - 1]
+        curr = turns[i]
+        gap = curr.start - prev.end
+        if gap <= 0:
+            continue
+
+        # dead-air check: any gap
+        if gap > dead_max:
+            findings.append(Finding(
+                rule_id="P-LAT-01",
+                tier="tier1",
+                status="violation",
+                evidence=(Evidence(
+                    turn_idx=i,
+                    start=curr.start,
+                    end=curr.end,
+                    text_masked=mask_and_truncate(curr.text),
+                    note=f"dead air {gap:.1f}s > {dead_max:.1f}s (between turns {i-1} and {i})",
+                ),),
+                confidence=1.0,
+                reason=f"dead air {gap:.1f}s exceeds limit {dead_max:.1f}s",
+            ))
+            continue
+
+        # response-latency check: customer -> agent
+        if prev.speaker == "customer" and curr.speaker == "agent" and gap > resp_max:
+            findings.append(Finding(
+                rule_id="P-LAT-01",
+                tier="tier1",
+                status="violation",
+                evidence=(Evidence(
+                    turn_idx=i,
+                    start=curr.start,
+                    end=curr.end,
+                    text_masked=mask_and_truncate(curr.text),
+                    note=f"response latency {gap:.1f}s > {resp_max:.1f}s",
+                ),),
+                confidence=1.0,
+                reason=f"response latency {gap:.1f}s exceeds limit {resp_max:.1f}s",
+            ))
+    return findings

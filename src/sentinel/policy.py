@@ -64,13 +64,13 @@ PARAM_MODELS: dict[str, type[BaseModel]] = {
     "metadata.call_window": TimeWindowParams,
     "metadata.language_match": _NoParams,
     "asr.low_confidence_guard": AsrGuardParams,
+    "metadata.latency_and_dead_air": LatencyParams,
 }
 
 
 # ---------- reserved for detectors arriving in 2.3-2.5 ----------
 # Move each entry into PARAM_MODELS in the commit that registers the detector.
 RESERVED_PARAM_MODELS: dict[str, type[BaseModel]] = {
-    "metadata.latency_and_dead_air": LatencyParams,
 }
 
 
