@@ -82,3 +82,10 @@ script together. AI_LOG entry 003 added in this same commit.
 have that path created *before* the commit that references it. Added a check:
 `test -x scripts/gate.sh` before committing the Makefile.
 
+---
+
+## Entry 005 — 2026-12-03 — schema tests failed with ModuleNotFoundError: sentinel
+
+**What the AI did:** Added `src/sentinel/schema.py` and `tests/unit/test_schema.py`
+in Phase 1, but no `pyproject.toml` or `pythonpath` config. Running `make gate`
+produced:
