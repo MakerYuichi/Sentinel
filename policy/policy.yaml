@@ -108,6 +108,9 @@ rules:
     source: >-
       RBI (NBFC – RBC) Directions, 2025, para 100
       (no calls before 8:00 a.m. or after 7:00 p.m. for recovery).
+    config:
+      window_start_hour: 8
+      window_end_hour: 19
 
   # ---------- escalation ----------
   - id: P-ESC-01
@@ -141,6 +144,8 @@ rules:
     tier1: asr.low_confidence_guard
     tier2_examples: []
     source: "Internal safety invariant (brief section 4, tier 1)."
+    config:
+      confidence_floor: 0.6
 
   - id: P-LAT-01
     title: Response latency and dead-air bound
@@ -148,6 +153,9 @@ rules:
     tier1: metadata.latency_and_dead_air
     tier2_examples: []
     source: "Internal quality policy."
+    config:
+      dead_air_max_s: 8.0
+      response_latency_max_s: 5.0
 
   - id: P-CLOSE-01
     title: Call closed with a clear next step
