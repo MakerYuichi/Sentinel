@@ -59,6 +59,8 @@ PARAM_MODELS: dict[str, type[BaseModel]] = {
     "state_machine.escalation_on_request_or_distress": _NoParams,
     "state_machine.closing_present": _NoParams,
     "phrases.prohibited_conduct": _NoParams,   # 2.3.1
+    "phrases.guaranteed_approval": _NoParams,
+    
 }
 
 
@@ -70,7 +72,6 @@ RESERVED_PARAM_MODELS: dict[str, type[BaseModel]] = {
     "asr.low_confidence_guard": AsrGuardParams,
     "metadata.latency_and_dead_air": LatencyParams,
     "phrases.prohibited_conduct": _NoParams,
-    "phrases.guaranteed_approval": _NoParams,
     "pii.spoken_without_verification": _NoParams,
 }
 

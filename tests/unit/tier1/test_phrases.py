@@ -76,3 +76,46 @@ def test_multiple_violations_all_reported():
     findings = prohibited_conduct(call, params={})
     assert len(findings) == 2
     assert all(f.rule_id == "P-COND-01" for f in findings)
+
+# ---- P-COND-02: guaranteed_approval ----
+from sentinel.tier1.phrases import guaranteed_approval
+
+
+@pytest.mark.rule("P-COND-02", case="pass")
+def test_conditional_language_passes():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent",
+                  text="Approval depends on your credit profile."),
+    ])
+    assert guaranteed_approval(call, params={}) == []
+
+
+@pytest.mark.rule("P-COND-02", case="fail")
+def test_guaranteed_approval_explicit():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent",
+                  text="Don't worry, you're guaranteed to get the loan."),
+    ])
+    findings = guaranteed_approval(call, params={})
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-COND-02"
+
+
+@pytest.mark.rule("P-COND-02", case="fail")
+def test_100_percent_claim():
+    call = make_call(turns=[
+        make_turn(0, speaker="agent",
+                  text="Our approval is 100% for customers like you."),
+    ])
+    findings = guaranteed_approval(call, params={})
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-COND-02"
+
+
+def test_customer_claim_is_not_a_violation():
+    call = make_call(turns=[
+        make_turn(0, speaker="customer", text="So I'm guaranteed to get the loan?"),
+        make_turn(1, speaker="agent", start=2.0, end=3.0,
+                  text="Approval depends on our review, sir."),
+    ])
+    assert guaranteed_approval(call, params={}) == []

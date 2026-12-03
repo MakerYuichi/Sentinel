@@ -76,6 +76,52 @@ def prohibited_conduct(call: Call, params: Any) -> list[Finding]:
         ))
     return findings
 
+# ---- P-COND-02: no misleading or guaranteed-approval claims ----
+_GUARANTEED_APPROVAL_PATTERNS = (
+    "guaranteed to get",
+    "guaranteed approval",
+    "guaranteed loan",
+    "approval is guaranteed",
+    "approval is 100",
+    "100% approval",
+    "100 percent approval",
+    "certain to get",
+    "certain to be approved",
+    "definitely approved",
+    "will definitely get",
+    "cannot be rejected",
+    "you will get the loan",
+    "you'll get the loan for sure",
+    "for sure approval",
+    "assured approval",
+)
+
+
+@detector("phrases.guaranteed_approval")
+def guaranteed_approval(call: Call, params: Any) -> list[Finding]:
+    """P-COND-02: any agent turn claiming certain/guaranteed approval."""
+    findings: list[Finding] = []
+    for i, turn in enumerate(call.turns):
+        if turn.speaker != "agent":
+            continue
+        hit = _contains_any(turn.text, _GUARANTEED_APPROVAL_PATTERNS)
+        if hit is None:
+            continue
+        findings.append(Finding(
+            rule_id="P-COND-02",
+            tier="tier1",
+            status="violation",
+            evidence=(Evidence(
+                turn_idx=i,
+                start=turn.start,
+                end=turn.end,
+                text_masked=mask_and_truncate(turn.text),
+                note=f"matched misleading claim: {hit!r}",
+            ),),
+            confidence=0.85,
+            reason=f"misleading claim about approval: {hit!r}",
+        ))
+    return findings
 
 def _contains_any(text: str, patterns: tuple[str, ...]) -> str | None:
     """Return the first matching pattern (case-insensitive), else None."""
