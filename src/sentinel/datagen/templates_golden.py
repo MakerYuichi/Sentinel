@@ -524,4 +524,40 @@ GOLDEN_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent", "That is all."),
         ),
     ),
+    # ---- P-TIME-01: no calls outside permitted hours (customer TZ) ----
+    # clean and violating are separate templates, each variants-set, because
+    # started_at is template-wide and must differ between halves. Turns are
+    # identical on purpose; only the metadata differs.
+    CallTemplate(
+        template_id="gold_time01_clean",
+        violates_rule=ViolationType.TIME_WINDOW,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(),
+        started_at="2026-12-03T10:00:00+05:30",  # 10:00 IST, inside 8-19
+    ),
+    CallTemplate(
+        template_id="gold_time01_violating",
+        violates_rule=ViolationType.TIME_WINDOW,
+        expected_rules=("P-TIME-01",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=clean_skeleton_golden(),
+        started_at="2026-12-03T06:30:00+05:30",  # 06:30 IST, outside 8-19
+    ),
+    # Boundary: raw timestamp looks out-of-window, but customer's local time
+    # is inside. started_at hour is 04 (UTC), customer TZ converts to 10 IST
+    # (inside window). This test fails if the detector reads .hour literally
+    # instead of astimezone(customer_tz).
+    CallTemplate(
+        template_id="gold_time01_clean_tz_convert",
+        violates_rule=ViolationType.TIME_WINDOW,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(),
+        started_at="2026-12-03T04:30:00+00:00",  # 04:30 UTC = 10:00 IST
+        customer_tz="Asia/Kolkata",
+    ),
 )
