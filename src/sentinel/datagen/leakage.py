@@ -261,3 +261,36 @@ def report_pair(
         "a_short": a_short,
         "b_short": b_short,
     }
+
+# ---------------------------------------------------------------------------
+# tier2_examples leakage
+# ---------------------------------------------------------------------------
+# The policy's `tier2_examples` field is what Tier 2 will score turns against.
+# If a heldout or dev template reuses any example phrasing, Tier 2 "wins by
+# lookup." This function extracts every example phrase as an n-gram set so
+# the checker can test overlap.
+
+def tier2_example_ngrams(
+    tier2_examples_by_rule: dict[str, tuple[str, ...]],
+    n: int,
+) -> dict[tuple[str, ...], list[str]]:
+    """Map n-gram -> list of rule IDs whose example contains it."""
+    out: dict[tuple[str, ...], list[str]] = {}
+    for rid, examples in tier2_examples_by_rule.items():
+        for example in examples:
+            toks = tokens_of(example)
+            for i in range(len(toks) - n + 1):
+                out.setdefault(toks[i : i + n], []).append(rid)
+    return out
+
+
+def tier2_examples_leakage(
+    tier2_examples_by_rule: dict[str, tuple[str, ...]],
+    bank_templates: tuple[CallTemplate, ...],
+    *,
+    n: int = 5,
+) -> set[tuple[str, ...]]:
+    """n-grams in both tier2_examples and the bank's turns."""
+    examples = tier2_example_ngrams(tier2_examples_by_rule, n)
+    bank = bank_ngrams(bank_templates, n)
+    return set(examples) & set(bank)
