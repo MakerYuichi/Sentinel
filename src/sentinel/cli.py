@@ -256,13 +256,19 @@ def main(argv: list[str] | None = None) -> int:
         bulk_rows = 0
         tb = time.perf_counter()
         idx = 0
+        # Pre-build the flat list of (template, variant, turns) pairs so the
+        # bulk loop cycles only authored halves. render_variants handles the
+        # variants field; a clean-only template contributes one entry, a
+        # violating-only template contributes one, a "both" template two.
+        flat: list[tuple[Any, str, tuple[tuple[str, str], ...]]] = []
+        for tpl in templates:
+            for variant, turns in render_variants(tpl):
+                flat.append((tpl, variant, turns))
         try:
             while bulk_rows < args.bulk:
-                tpl = templates[idx % len(templates)]
-                variant = "clean" if (idx // len(templates)) % 2 == 0 else "violating"
+                tpl, variant, turns = flat[idx % len(flat)]
                 rng = random.Random(idx)
                 slots = draw_slots(rng, slots_bank)
-                turns = tpl.violating_turns if variant == "violating" else tpl.clean_turns
                 call = build_call(
                     turns, slots=slots, rng=rng, template=tpl,
                     call_id=f"bulk_{idx}",
