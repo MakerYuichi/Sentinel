@@ -49,3 +49,166 @@ def _param(label, module, exists_today):
 ])
 def test_bank_exists(label, module, should_exist):
     assert _exists(module) == should_exist
+    
+
+# ---------------------------------------------------------------------------
+# golden <-> heldout pair checks (Commit 2)
+# ---------------------------------------------------------------------------
+# These are the checks that measure AUTHORING INDEPENDENCE — whether the
+# heldout bank was written without reference to golden's wording. When one
+# fails, the fix is heldout wording, never a loosened test.
+#
+# Mutation-table check flattens (source, replacement) pairs: golden's
+# _PARAPHRASE_MAP values may be tuples; heldout's are strings. Comparing
+# set(dict.items()) compares whole entries and lets a shared source with a
+# different replacement slip through. Flatten first (see AI_LOG — this
+# correction is logged).
+
+
+def _flat_pairs(mapping):
+    """Accept dict[str, str] and dict[str, tuple[str, ...]]. Yield normalized
+    (source, replacement) pairs."""
+    out: set[tuple[str, str]] = set()
+    for k, v in mapping.items():
+        if isinstance(v, str):
+            out.add((k.lower(), v.lower()))
+        else:
+            for alt in v:
+                out.add((k.lower(), str(alt).lower()))
+    return out
+
+
+def test_golden_heldout_no_shared_5grams():
+    from sentinel.datagen.leakage import report_pair
+    from sentinel.datagen.templates_golden import GOLDEN_TEMPLATES
+    from sentinel.datagen.templates_heldout import HELDOUT_TEMPLATES
+
+    report = report_pair(
+        "golden", GOLDEN_TEMPLATES, "heldout", HELDOUT_TEMPLATES,
+    )
+    assert not report["ngram_hard"], (
+        f"5-gram leak golden<->heldout: {sorted(report['ngram_hard'])}"
+    )
+
+
+def test_golden_heldout_no_shared_short_turns():
+    from sentinel.datagen.leakage import report_pair
+    from sentinel.datagen.templates_golden import GOLDEN_TEMPLATES
+    from sentinel.datagen.templates_heldout import HELDOUT_TEMPLATES
+
+    report = report_pair(
+        "golden", GOLDEN_TEMPLATES, "heldout", HELDOUT_TEMPLATES,
+    )
+    assert not report["short_turns"], (
+        f"short whole-turn leak golden<->heldout: "
+        f"{sorted(report['short_turns'])}"
+    )
+
+
+def test_golden_heldout_no_metadata_trigger_overlap():
+    from sentinel.datagen.leakage import metadata_trigger_leakage
+    from sentinel.datagen.templates_golden import GOLDEN_TEMPLATES
+    from sentinel.datagen.templates_heldout import HELDOUT_TEMPLATES
+
+    overlaps = metadata_trigger_leakage(GOLDEN_TEMPLATES, HELDOUT_TEMPLATES)
+    assert not overlaps, f"violating-metadata trigger overlap: {overlaps}"
+
+
+def test_golden_heldout_no_slot_overlap():
+    from sentinel.datagen.leakage import shared_slots
+    from sentinel.datagen.templates_golden import GOLDEN_SLOTS
+    from sentinel.datagen.templates_heldout import HELDOUT_SLOTS
+
+    overlaps = shared_slots(GOLDEN_SLOTS, HELDOUT_SLOTS)
+    assert not overlaps, f"slot-bank overlap: {overlaps}"
+
+
+def test_golden_heldout_mutation_tables_disjoint():
+    from sentinel.datagen.mutations import _PARAPHRASE_MAP, _ASR_SUBSTITUTIONS
+    from sentinel.datagen.mutations_heldout import (
+        HELDOUT_PARAPHRASE_MAP, HELDOUT_ASR_SUBSTITUTIONS,
+    )
+
+    para = _flat_pairs(_PARAPHRASE_MAP) & _flat_pairs(HELDOUT_PARAPHRASE_MAP)
+    assert not para, f"shared paraphrase (source, replacement) pairs: {para}"
+    asr = _flat_pairs(_ASR_SUBSTITUTIONS) & _flat_pairs(HELDOUT_ASR_SUBSTITUTIONS)
+    assert not asr, f"shared ASR (source, replacement) pairs: {asr}"
+
+    # Shared sources are a weaker leak than shared pairs, but still worth
+    # catching: a shared source with different replacements means the bank
+    # is testing the same word, just with a different mutation.
+    para_src = (
+        {k.lower() for k in _PARAPHRASE_MAP}
+        & {k.lower() for k in HELDOUT_PARAPHRASE_MAP}
+    )
+    assert not para_src, f"shared paraphrase source phrases: {para_src}"
+    asr_src = (
+        {k.lower() for k in _ASR_SUBSTITUTIONS}
+        & {k.lower() for k in HELDOUT_ASR_SUBSTITUTIONS}
+    )
+    assert not asr_src, f"shared ASR source words: {asr_src}"
+
+
+# ---------------------------------------------------------------------------
+# tier2_examples containment
+# ---------------------------------------------------------------------------
+# Most tier2_examples are 3-6 words ("the APR is", "processing fee of").
+# A 5-gram check misses them. Containment is the right test: does the
+# normalized example appear as a contiguous substring of any heldout turn?
+#
+# The heldout check FAILS (authoring independence).
+# The golden check PRINTS but does not fail (golden is expected to overlap,
+# e.g. gold_cond02_b_basically_certain uses a policy example verbatim).
+# Any "Tier 2 recovered X" claim in the write-up must EXCLUDE those
+# overlapping golden templates.
+
+
+def _tier2_examples_by_rule():
+    from pathlib import Path
+    from sentinel.policy import load_rules
+
+    policy = Path(__file__).resolve().parents[3] / "policy" / "policy.yaml"
+    return {r.id: r.tier2_examples for r in load_rules(policy) if r.tier2_examples}
+
+
+def _containment_hits(bank_templates):
+    from sentinel.datagen.leakage import authored_turns, normalize
+
+    examples = [
+        (rid, normalize(ex))
+        for rid, examples in _tier2_examples_by_rule().items()
+        for ex in examples
+    ]
+    hits = []
+    for tid, turns in authored_turns(bank_templates):
+        for _spk, text in turns:
+            norm = normalize(text)
+            for rid, ex in examples:
+                if ex and ex in norm:
+                    hits.append((tid, rid, ex))
+    return hits
+
+
+def test_heldout_does_not_reuse_tier2_examples_phrasing():
+    from sentinel.datagen.templates_heldout import HELDOUT_TEMPLATES
+
+    hits = _containment_hits(HELDOUT_TEMPLATES)
+    assert not hits, (
+        f"heldout reuses tier2_examples phrasing "
+        f"(Tier 2 would win by lookup): {hits}"
+    )
+
+
+def test_golden_tier2_examples_overlap_is_informational(capsys):
+    """Golden is EXPECTED to overlap. This test never fails; it lists the
+    overlaps so the write-up can exclude them from 'Tier 2 recovered X'
+    claims. If the list is empty, that's fine too."""
+    from sentinel.datagen.templates_golden import GOLDEN_TEMPLATES
+
+    hits = _containment_hits(GOLDEN_TEMPLATES)
+    with capsys.disabled():
+        print(
+            f"\n[informational] golden<->tier2_examples overlaps: {len(hits)}"
+        )
+        for hit in hits:
+            print(f"  {hit}")
