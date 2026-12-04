@@ -43,21 +43,21 @@ case "$cmd" in
     docker build --platform "$SENTINEL_PLATFORM" -t "$IMAGE" .
     ;;
 
-  test)
+    test)
     shift
     if [ -t 0 ]; then
-      docker run --rm -t "$IMAGE" pytest "$@"
+      docker run --rm -t -e PYTHONHASHSEED=0 "$IMAGE" pytest "$@"
     else
-      docker run --rm "$IMAGE" pytest "$@"
+      docker run --rm -e PYTHONHASHSEED=0 "$IMAGE" pytest "$@"
     fi
     ;;
 
   dtest)
     shift
     if [ -t 0 ]; then
-      docker run --rm -t -v "$REPO_ROOT":/app -w /app "$IMAGE" pytest "$@"
+      docker run --rm -t -e PYTHONHASHSEED=0 -v "$REPO_ROOT":/app -w /app "$IMAGE" pytest "$@"
     else
-      docker run --rm -v "$REPO_ROOT":/app -w /app "$IMAGE" pytest "$@"
+      docker run --rm -e PYTHONHASHSEED=0 -v "$REPO_ROOT":/app -w /app "$IMAGE" pytest "$@"
     fi
     ;;
 
