@@ -47,8 +47,11 @@ def _load_bank(bank: str) -> tuple[tuple[CallTemplate, ...], BankSlots]:
     if bank == "heldout":
         from sentinel.datagen.templates_heldout import HELDOUT_SLOTS, HELDOUT_TEMPLATES
         return HELDOUT_TEMPLATES, HELDOUT_SLOTS
-    # dev / handwritten / retrieval land in Phase 3.2e / 3.2f.
-    raise SystemExit(f"unknown bank {bank!r} (available: golden, heldout)")
+    if bank == "dev":
+        from sentinel.datagen.templates_dev import DEV_SLOTS, DEV_TEMPLATES
+        return DEV_TEMPLATES, DEV_SLOTS
+    # handwritten / retrieval land in Phase 3.3+.
+    raise SystemExit(f"unknown bank {bank!r} (available: golden, heldout, dev)")
 
 
 def _assert_no_detector_collision(rules: list[Any]) -> None:

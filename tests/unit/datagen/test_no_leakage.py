@@ -43,7 +43,7 @@ def _param(label, module, exists_today):
 @pytest.mark.parametrize("label,module,should_exist", [
     _param("golden",      "sentinel.datagen.templates_golden",   True),
     _param("heldout",     "sentinel.datagen.templates_heldout",  True),
-    _param("dev",         "sentinel.datagen.templates_dev",      False),
+    _param("dev",         "sentinel.datagen.templates_dev",      True),
     _param("handwritten", "sentinel.datagen.handwritten",        False),
     _param("retrieval",   "sentinel.datagen.retrieval_corpus",   False),
 ])
@@ -212,3 +212,102 @@ def test_golden_tier2_examples_overlap_is_informational(capsys):
         )
         for hit in hits:
             print(f"  {hit}")
+
+# --- golden <-> dev and heldout <-> dev pair-checks ---
+
+def test_golden_dev_no_shared_5grams():
+    from sentinel.datagen.leakage import report_pair
+    from sentinel.datagen.templates_dev import DEV_TEMPLATES
+    from sentinel.datagen.templates_golden import GOLDEN_TEMPLATES
+    r = report_pair("golden", GOLDEN_TEMPLATES, "dev", DEV_TEMPLATES)
+    assert not r["ngram_hard"], f"5-gram leak golden<->dev: {sorted(r['ngram_hard'])}"
+
+
+def test_golden_dev_no_shared_short_turns():
+    from sentinel.datagen.leakage import report_pair
+    from sentinel.datagen.templates_dev import DEV_TEMPLATES
+    from sentinel.datagen.templates_golden import GOLDEN_TEMPLATES
+    r = report_pair("golden", GOLDEN_TEMPLATES, "dev", DEV_TEMPLATES)
+    assert not r["short_turns"], f"short-turn leak golden<->dev: {sorted(r['short_turns'])}"
+
+
+def test_golden_dev_no_metadata_trigger_overlap():
+    from sentinel.datagen.leakage import metadata_trigger_leakage
+    from sentinel.datagen.templates_dev import DEV_TEMPLATES
+    from sentinel.datagen.templates_golden import GOLDEN_TEMPLATES
+    overlaps = metadata_trigger_leakage(GOLDEN_TEMPLATES, DEV_TEMPLATES)
+    assert not overlaps, f"metadata trigger overlap golden<->dev: {overlaps}"
+
+
+def test_golden_dev_no_slot_overlap():
+    from sentinel.datagen.leakage import shared_slots
+    from sentinel.datagen.templates_dev import DEV_SLOTS
+    from sentinel.datagen.templates_golden import GOLDEN_SLOTS
+    overlaps = shared_slots(GOLDEN_SLOTS, DEV_SLOTS)
+    assert not overlaps, f"slot overlap golden<->dev: {overlaps}"
+
+
+def test_heldout_dev_no_shared_5grams():
+    from sentinel.datagen.leakage import report_pair
+    from sentinel.datagen.templates_dev import DEV_TEMPLATES
+    from sentinel.datagen.templates_heldout import HELDOUT_TEMPLATES
+    r = report_pair("heldout", HELDOUT_TEMPLATES, "dev", DEV_TEMPLATES)
+    assert not r["ngram_hard"], f"5-gram leak heldout<->dev: {sorted(r['ngram_hard'])}"
+
+
+def test_heldout_dev_no_shared_short_turns():
+    from sentinel.datagen.leakage import report_pair
+    from sentinel.datagen.templates_dev import DEV_TEMPLATES
+    from sentinel.datagen.templates_heldout import HELDOUT_TEMPLATES
+    r = report_pair("heldout", HELDOUT_TEMPLATES, "dev", DEV_TEMPLATES)
+    assert not r["short_turns"], f"short-turn leak heldout<->dev: {sorted(r['short_turns'])}"
+
+
+def test_heldout_dev_no_metadata_trigger_overlap():
+    from sentinel.datagen.leakage import metadata_trigger_leakage
+    from sentinel.datagen.templates_dev import DEV_TEMPLATES
+    from sentinel.datagen.templates_heldout import HELDOUT_TEMPLATES
+    overlaps = metadata_trigger_leakage(HELDOUT_TEMPLATES, DEV_TEMPLATES)
+    assert not overlaps, f"metadata trigger overlap heldout<->dev: {overlaps}"
+
+
+def test_heldout_dev_no_slot_overlap():
+    from sentinel.datagen.leakage import shared_slots
+    from sentinel.datagen.templates_dev import DEV_SLOTS
+    from sentinel.datagen.templates_heldout import HELDOUT_SLOTS
+    overlaps = shared_slots(HELDOUT_SLOTS, DEV_SLOTS)
+    assert not overlaps, f"slot overlap heldout<->dev: {overlaps}"
+
+
+def test_three_way_mutation_tables_disjoint():
+    from sentinel.datagen.mutations import _ASR_SUBSTITUTIONS, _PARAPHRASE_MAP
+    from sentinel.datagen.mutations_dev import (
+        DEV_ASR_SUBSTITUTIONS, DEV_PARAPHRASE_MAP,
+    )
+    from sentinel.datagen.mutations_heldout import (
+        HELDOUT_ASR_SUBSTITUTIONS, HELDOUT_PARAPHRASE_MAP,
+    )
+
+    def flat(m):
+        out = set()
+        for k, v in m.items():
+            if isinstance(v, str):
+                out.add((k.lower(), v.lower()))
+            else:
+                for alt in v:
+                    out.add((k.lower(), str(alt).lower()))
+        return out
+
+    para = (flat(_PARAPHRASE_MAP), flat(HELDOUT_PARAPHRASE_MAP), flat(DEV_PARAPHRASE_MAP))
+    asr = (flat(_ASR_SUBSTITUTIONS), flat(HELDOUT_ASR_SUBSTITUTIONS), flat(DEV_ASR_SUBSTITUTIONS))
+
+    for i, j in [(0, 1), (0, 2), (1, 2)]:
+        assert not (para[i] & para[j]), f"paraphrase pair overlap bank{i}<->bank{j}: {para[i] & para[j]}"
+        assert not (asr[i] & asr[j]), f"ASR pair overlap bank{i}<->bank{j}: {asr[i] & asr[j]}"
+
+
+def test_dev_disfluency_prefixes_disjoint_from_golden():
+    from sentinel.datagen.mutations import _DISFLUENCY_PREFIXES as GOLDEN
+    from sentinel.datagen.mutations_dev import DEV_DISFLUENCY_PREFIXES as DEV
+    overlap = set(GOLDEN) & set(DEV)
+    assert not overlap, f"disfluency prefix overlap golden<->dev: {overlap}"
