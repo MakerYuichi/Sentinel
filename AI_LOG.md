@@ -1053,3 +1053,51 @@ propagate; the change is not complete until every consumer is audited.**
 example" bug (020, 024, 026, 029, 030, 031). The characteristic is: a data
 model change that seems local has a fan-out across consumers that must be
 enumerated. `grep` is the enumeration.
+
+---
+
+## Entry 031 — 2026-12-04 — Two tests encoded the pre-12/12 state as invariants
+
+**What the AI did:** After adding P-LANG-01, P-ASR-01, P-LAT-01 templates, two
+tests failed:
+  - `test_uncovered_rule_shows_na` asserted `P-LANG-01 should show n/a` —
+    but P-LANG-01 now has templates and shows real numbers.
+  - `test_confusion_matrix_has_expected_shape` asserted the REVIEW row is
+    all zero — but P-ASR-01 fires with `status="uncertain"` and now maps to
+    REVIEW, so REVIEW→REVIEW = 2.
+
+Both tests passed before step 3 by encoding the *state at time of writing*
+as if it were an *invariant*. They were predictions about the data, not
+properties of the system.
+
+**Why it's wrong:** An invariant test should assert something that stays
+true as the bank grows. "P-LANG-01 has no templates" and "REVIEW row is
+always empty" are both **state assertions**, not invariants. They became
+false the moment the state changed, which is exactly when a well-designed
+test should still pass.
+
+**Diagnosis:** Two distinct stale-test patterns:
+1. `test_uncovered_rule_shows_na` checked for absence of templates, which is
+   a *coverage gap tracker*, not a system property. Its correct form is its
+   inverse: "all rules have templates" — assert no rule is n/a.
+2. `test_confusion_matrix_has_expected_shape` checked "REVIEW row is zero,"
+   which is true only until a rule emits uncertain. Its correct form is the
+   conditional: "if any expected-REVIEW exists, it must predict REVIEW." That
+   holds before *and* after step 3.
+
+**Fix:**
+- `test_uncovered_rule_shows_na` → `test_all_rules_have_templates`,
+  asserting `"n/a — no templates"` is absent from output.
+- `test_confusion_matrix_has_expected_shape` → conditional: if
+  `sum(REVIEW row) > 0`, assert all of it is on the diagonal. This passes
+  before step 3 (sum=0, skip assertion) and after (sum=2, verifies diagonal).
+
+**Prevention:** When writing an assertion, ask: "would this still hold if
+the data grew by 50%?" If no, it's a snapshot, not an invariant. Snapshots
+belong in the test description as `# at time of writing, X was Y`, with the
+assertion checking the *property*, not the value.
+
+**Recurring theme:** Not the same shape as 024/026/029/030/031 (those were
+data model mismatches). This is its own category: "test as time capsule."
+The tell is a comment like "no template emits uncertain *today*" — the
+word "today" is the smell.
