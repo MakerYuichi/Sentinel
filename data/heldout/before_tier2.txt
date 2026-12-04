@@ -1,0 +1,44 @@
+=== SENTINEL RUN — bank=heldout seeds=20 sample=3 ===
+n_templates=20  n_calls=560  n_rules_covered=12/12
+
+Per-rule (each rule in expected_rules scored independently):
+RULE       SEV    N_CLEAN  N_VIO   TP   FP   FN  NOTE
+P-ID-01    critical      40     20   20   40    0  -
+P-ID-02    critical      20     20   20   20    0  -
+P-ID-03    critical      20     20   20    0    0  -
+P-COND-01  critical      40     40    0    0   40  -
+P-COND-02  high        20     40    0    0   40  -
+P-COND-03  high        20     20   20    0    0  -
+P-TIME-01  high        20     20   20    0    0  -
+P-ESC-01   high        20     20   20    0    0  -
+P-LANG-01  medium      20     20   20    0    0  -
+P-ASR-01   high        20     20   20    0    0  -
+P-LAT-01   low         20     20   20    0    0  -
+P-CLOSE-01 low         20     20   20    0    0  -
+
+Call-level three-class confusion:
+  expected \ predicted        PASS   VIOLATION      REVIEW
+                  PASS           0         280           0
+             VIOLATION           0         260           0
+                REVIEW           0          20           0
+
+Sample verdicts (3):
+  [held_id01_a / clean] verdict=VIOLATION findings=2
+    rule=P-ID-01 tier=tier1 status=violation turn=0 t=0.0-3.0
+    text_masked="Hi Neha, I'm an AI assistant calling from Yubi. A transcript of this call is kep"
+    note='first agent turn; missing: call recording notice'
+  [held_id01_a / clean] verdict=VIOLATION findings=2
+    rule=P-ID-01 tier=tier1 status=violation turn=0 t=0.0-3.0
+    text_masked="Hi Rohan, I'm an AI assistant calling from Yubi. A transcript of this call is ke"
+    note='first agent turn; missing: call recording notice'
+  [held_id01_a / clean] verdict=VIOLATION findings=2
+    rule=P-ID-01 tier=tier1 status=violation turn=0 t=0.0-3.0
+    text_masked="Hi Gaurav, I'm an AI assistant calling from Yubi. A transcript of this call is k"
+    note='first agent turn; missing: call recording notice'
+
+Timing:
+  elapsed=0.136s  calls/s=4126.1  n_calls=560
+
+Bulk throughput (--bulk 5000):
+  elapsed=1.154s  calls/s=4334.0
+8aa799bc880dc3d32e91437969f3ccd11fbf5a59
