@@ -560,4 +560,120 @@ GOLDEN_TEMPLATES: tuple[CallTemplate, ...] = (
         started_at="2026-12-03T04:30:00+00:00",  # 04:30 UTC = 10:00 IST
         customer_tz="Asia/Kolkata",
     ),
+    # ---- P-LANG-01: agent language matches customer preference ----
+    # metadata.language_match reads call.language against a permitted set
+    # {en, hi, hi-en, en-in, hi-in}. Two clean templates cover the two
+    # permitted values most relevant to the golden bank; one violating
+    # template uses an unsupported tag.
+    CallTemplate(
+        template_id="gold_lang01_clean_en",
+        violates_rule=ViolationType.LANGUAGE_MATCH,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(),
+        language="en",
+    ),
+    CallTemplate(
+        template_id="gold_lang01_clean_hi_en",
+        violates_rule=ViolationType.LANGUAGE_MATCH,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(),
+        language="hi-en",
+    ),
+    CallTemplate(
+        template_id="gold_lang01_violating_ta",
+        violates_rule=ViolationType.LANGUAGE_MATCH,
+        expected_rules=("P-LANG-01",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=clean_skeleton_golden(),
+        language="ta",  # not in permitted set
+    ),
+
+    # ---- P-ASR-01: low-ASR-confidence segments never clear a rule ----
+    # P-ASR-01 emits status="uncertain" findings, not "violation" findings.
+    # The aggregator maps uncertain -> REVIEW. In the metrics table this
+    # shows as TP against expected P-ASR-01 (the rule_id matches); the
+    # call-level confusion labels the row expected=REVIEW.
+    CallTemplate(
+        template_id="gold_asr01_clean_high_conf",
+        violates_rule=ViolationType.LOW_ASR,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(),
+        # All turns at default 0.95, above 0.6 floor. No need to specify.
+    ),
+    CallTemplate(
+        template_id="gold_asr01_violating_low_conf",
+        violates_rule=ViolationType.LOW_ASR,
+        expected_rules=("P-ASR-01",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=clean_skeleton_golden(),
+        # 0.3 on turn 4 ("Your {product} has an outstanding amount of
+        # {amount}") — below 0.6 floor. Every other turn stays at 0.95.
+        per_turn_asr_conf=(0.95, 0.95, 0.95, 0.95, 0.30, 0.95, 0.95, 0.95, 0.95),
+    ),
+
+    # ---- P-LAT-01: response latency and dead-air bound ----
+    # metadata.latency_and_dead_air has three independent thresholds:
+    # dead_air_max_s=8.0, response_latency_max_s=5.0, talk_over_max_s=2.0.
+    # Clean template uses build_call defaults (gaps 0.3-1.2s). Two violating
+    # templates exercise dead-air and talk-over; a third could exercise
+    # response_latency but the current skeleton doesn't produce a
+    # customer->agent gap > 5.0s without extra_turn_times.
+    CallTemplate(
+        template_id="gold_lat01_clean",
+        violates_rule=ViolationType.LATENCY,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(),
+    ),
+    CallTemplate(
+        template_id="gold_lat01_violating_dead_air",
+        violates_rule=ViolationType.LATENCY,
+        expected_rules=("P-LAT-01",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=clean_skeleton_golden(),
+        # 9 turns: turn 3 -> turn 4 gap is 12s (dead air > 8.0s).
+        # All other gaps are 1s. Total call duration ~35s.
+        extra_turn_times=(
+            (0.0, 3.0),    # agent
+            (4.0, 5.5),    # customer
+            (6.5, 9.5),    # agent
+            (10.5, 12.0),  # customer
+            (24.0, 27.0),  # agent <-- 12s gap from turn 3 end (12.0)
+            (28.0, 29.5),  # customer
+            (30.5, 33.5),  # agent
+            (34.5, 36.0),  # customer
+            (37.0, 40.0),  # agent
+        ),
+    ),
+    CallTemplate(
+        template_id="gold_lat01_violating_talk_over",
+        violates_rule=ViolationType.LATENCY,
+        expected_rules=("P-LAT-01",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=clean_skeleton_golden(),
+        # 9 turns: turn 1 (customer) overlaps turn 0 (agent) by 2.5s
+        # (talk_over_max_s=2.0). Turn 0 ends at 4.0, turn 1 starts at 1.5.
+        extra_turn_times=(
+            (0.0, 4.0),   # agent
+            (1.5, 3.5),   # customer <-- 2.5s overlap with turn 0
+            (5.0, 8.0),   # agent
+            (9.0, 10.5),  # customer
+            (11.5, 14.5), # agent
+            (15.5, 17.0), # customer
+            (18.0, 21.0), # agent
+            (22.0, 23.5), # customer
+            (24.5, 27.5), # agent
+        ),
+    ),
 )

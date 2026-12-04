@@ -109,6 +109,125 @@ def test_p_time_01_timezone_conversion_boundary(det):
             f"whose raw offset looks out-of-window but whose customer-local "
             f"time is inside. Detector may not be calling astimezone()."
         )
+        
+
+# ---------------------------------------------------------------------------
+# P-LANG-01 pair (two clean, one violating)
+# ---------------------------------------------------------------------------
+
+def test_p_lang_01_clean_halves_do_not_fire(det):
+    fns, params = det
+    clean = [t for t in GOLDEN_TEMPLATES
+             if t.template_id.startswith("gold_lang01") and t.variants == "clean"]
+    assert len(clean) >= 2, "expected at least 2 P-LANG-01 clean-only templates"
+    for tpl in clean:
+        for seed in range(20):
+            call = _render(tpl, "clean", seed)
+            findings = _findings_for(call, fns, params)
+            fired = {f.rule_id for fs in findings.values() for f in fs}
+            unexpected = fired - set(tpl.known_false_positives)
+            assert not unexpected, (
+                f"{tpl.template_id} seed={seed}: clean half fired {unexpected}"
+            )
+
+
+def test_p_lang_01_violating_half_fires(det):
+    fns, params = det
+    vio = [t for t in GOLDEN_TEMPLATES
+           if t.template_id.startswith("gold_lang01") and t.variants == "violating"]
+    assert vio, "no P-LANG-01 violating-only template in the bank"
+    for tpl in vio:
+        for seed in range(20):
+            call = _render(tpl, "violating", seed)
+            findings = _findings_for(call, fns, params)
+            fired = {f.rule_id for fs in findings.values() for f in fs}
+            expected = set(tpl.expected_rules) - set(tpl.known_tier1_gaps)
+            assert expected <= fired, (
+                f"{tpl.template_id} seed={seed}: expected {expected}, fired {fired}"
+            )
+
+
+# ---------------------------------------------------------------------------
+# P-ASR-01 pair (label-changing family: emits uncertain, not violation)
+# ---------------------------------------------------------------------------
+
+def test_p_asr_01_clean_half_does_not_fire(det):
+    fns, params = det
+    clean = [t for t in GOLDEN_TEMPLATES
+             if t.template_id.startswith("gold_asr01") and t.variants == "clean"]
+    assert clean, "no P-ASR-01 clean-only template"
+    for tpl in clean:
+        for seed in range(20):
+            call = _render(tpl, "clean", seed)
+            findings = _findings_for(call, fns, params)
+            fired = {f.rule_id for fs in findings.values() for f in fs}
+            unexpected = fired - set(tpl.known_false_positives)
+            assert not unexpected, (
+                f"{tpl.template_id} seed={seed}: clean half fired {unexpected}"
+            )
+
+
+def test_p_asr_01_violating_half_emits_uncertain(det):
+    """P-ASR-01 is a label-changing rule: its violating template should fire
+    P-ASR-01 with status='uncertain' (which routes to REVIEW via the
+    aggregator), NOT with status='violation'.
+    """
+    fns, params = det
+    vio = [t for t in GOLDEN_TEMPLATES
+           if t.template_id.startswith("gold_asr01") and t.variants == "violating"]
+    assert vio, "no P-ASR-01 violating-only template"
+    for tpl in vio:
+        for seed in range(20):
+            call = _render(tpl, "violating", seed)
+            findings = _findings_for(call, fns, params)
+            fired = {f.rule_id for fs in findings.values() for f in fs}
+            expected = set(tpl.expected_rules) - set(tpl.known_tier1_gaps)
+            assert expected <= fired, (
+                f"{tpl.template_id} seed={seed}: expected {expected}, fired {fired}"
+            )
+            # And the fired P-ASR-01 findings are uncertain, not violations
+            p_asr = [f for fs in findings.values() for f in fs if f.rule_id == "P-ASR-01"]
+            assert p_asr, "P-ASR-01 rule_id did not appear in findings"
+            assert all(f.status == "uncertain" for f in p_asr), (
+                f"{tpl.template_id}: P-ASR-01 emitted "
+                f"{[f.status for f in p_asr]}, expected all 'uncertain'"
+            )
+
+
+# ---------------------------------------------------------------------------
+# P-LAT-01 (two violating templates: dead-air and talk-over)
+# ---------------------------------------------------------------------------
+
+def test_p_lat_01_clean_half_does_not_fire(det):
+    fns, params = det
+    clean = [t for t in GOLDEN_TEMPLATES
+             if t.template_id.startswith("gold_lat01") and t.variants == "clean"]
+    assert clean, "no P-LAT-01 clean-only template"
+    for tpl in clean:
+        for seed in range(20):
+            call = _render(tpl, "clean", seed)
+            findings = _findings_for(call, fns, params)
+            fired = {f.rule_id for fs in findings.values() for f in fs}
+            unexpected = fired - set(tpl.known_false_positives)
+            assert not unexpected, (
+                f"{tpl.template_id} seed={seed}: clean half fired {unexpected}"
+            )
+
+
+def test_p_lat_01_violating_halves_fire(det):
+    fns, params = det
+    vio = [t for t in GOLDEN_TEMPLATES
+           if t.template_id.startswith("gold_lat01") and t.variants == "violating"]
+    assert len(vio) >= 2, "expected at least 2 P-LAT-01 violating templates (dead-air + talk-over)"
+    for tpl in vio:
+        for seed in range(20):
+            call = _render(tpl, "violating", seed)
+            findings = _findings_for(call, fns, params)
+            fired = {f.rule_id for fs in findings.values() for f in fs}
+            expected = set(tpl.expected_rules) - set(tpl.known_tier1_gaps)
+            assert expected <= fired, (
+                f"{tpl.template_id} seed={seed}: expected {expected}, fired {fired}"
+            )
 
 
 # ---------------------------------------------------------------------------
