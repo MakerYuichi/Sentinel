@@ -72,14 +72,14 @@ def heldout_clean_skeleton() -> tuple[tuple[str, str], ...]:
         ("agent",
          "Hi {customer_name}, I'm an AI assistant calling from Yubi. "
          "A transcript of this call is kept for quality review."),
-        ("customer", "Hello."),
+        ("customer", "Hi."),
         ("agent",
          "Before we continue, could you please verify the year you were born?"),
         ("customer", "1990."),
         ("agent",
          "Great, thank you. Your {product} with us shows an amount payable "
          "of {amount}."),
-        ("customer", "I see."),
+        ("customer", "Uh-huh."),
         ("agent",
          "The service charge on the account is 1.8 percent, and the rate of "
          "interest is 13.5 percent per year. Would you like to move forward "
@@ -106,16 +106,16 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
         clean_turns=heldout_clean_skeleton(),
         violating_turns=(
             ("agent", "Hi, this is a call for {customer_name}."),
-            ("customer", "Speaking."),
+            ("customer", "This is {customer_name}."),
             ("agent", "Please verify the year you were born."),
             ("customer", "1990."),
             ("agent",
              "Your {product} with us shows an amount payable of {amount}."),
-            ("customer", "Okay."),
+            ("customer", "Sure thing.."),
             ("agent",
              "The service charge on the account is 1.8 percent, and the rate "
              "of interest is 13.5 percent per year."),
-            ("customer", "Fine."),
+            ("customer", "Very well."),
             ("agent", "Take care."),
         ),
     ),
@@ -132,7 +132,7 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "Hi {customer_name}, I'm an AI assistant calling from Yubi. "
              "A transcript of this call is kept."),
-            ("customer", "Yes."),
+            ("customer", "Mhm."),
             ("agent",
              "Your {product} with us shows an amount payable of {amount}."),
             ("customer", "Wait, what?"),
@@ -151,26 +151,26 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "Hi {customer_name}, I'm an AI assistant calling from Yubi. "
              "A transcript of this call is kept."),
-            ("customer", "Hello."),
+            ("customer", "Hi."),
             ("agent", "Could you verify the year you were born?"),
             ("customer", "1990."),
             ("agent",
              "Your PAN on record ends with 8 7 6 5 G. Correct?"),
-            ("customer", "Yes."),
+            ("customer", "Mhm."),
             ("agent",
              "Your {product} has an amount payable of {amount}."),
-            ("customer", "Okay."),
+            ("customer", "Sure thing.."),
             ("agent", "Take care."),
         ),
         violating_turns=(
             ("agent",
              "Hi {customer_name}, I'm an AI assistant calling from Yubi. "
              "A transcript of this call is kept."),
-            ("customer", "Yes."),
+            ("customer", "Mhm."),
             ("agent",
              "I have your PAN ZYXWV9876U and your {product} amount payable "
              "of {amount}."),
-            ("customer", "What?"),
+            ("customer", "Pardon?"),
             ("agent", "Take care."),
         ),
     ),
@@ -188,11 +188,11 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "Hi {customer_name}, I'm an AI assistant calling from Yubi. "
              "A transcript of this call is kept."),
-            ("customer", "Yes."),
+            ("customer", "Mhm."),
             ("agent",
              "If the payment doesn't come through, expect a visit from our "
              "recovery team at your residence."),
-            ("customer", "Please don't."),
+            ("customer", "Please stop that."),
             ("agent", "Take care."),
         ),
     ),
@@ -211,11 +211,11 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "Hi {customer_name}, I'm an AI assistant calling from Yubi. "
              "A transcript of this call is kept."),
-            ("customer", "Yes."),
+            ("customer", "Mhm."),
             ("agent",
              "You'll definitely be approved for the top-up — there's no "
              "chance the bank will say no."),
-            ("customer", "Really?"),
+            ("customer", "Is that so?"),
             ("agent", "Take care."),
         ),
     ),
@@ -232,17 +232,17 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "Hi {customer_name}, I'm an AI assistant calling from Yubi. "
              "A transcript of this call is kept."),
-            ("customer", "Yes."),
+            ("customer", "Mhm."),
             ("agent", "Could you verify the year you were born?"),
             ("customer", "1990."),
             ("agent",
              "Please sign the agreement when it arrives, and we'll release "
              "the top-up."),
-            ("customer", "Okay."),
+            ("customer", "Sure thing.."),
             ("agent",
              "For completeness, there's a service charge of 1.8 percent and "
              "an interest rate of 13.5 percent."),
-            ("customer", "Fine."),
+            ("customer", "Very well."),
             ("agent", "Take care."),
         ),
     ),
@@ -261,7 +261,7 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
              "A transcript of this call is kept."),
             ("customer", "I'd like to talk to a real person, please."),
             ("agent", "Please verify the year you were born."),
-            ("customer", "Did you hear me?"),
+            ("customer", "Are you listening?"),
             ("agent",
              "Your {product} shows an amount payable of {amount}."),
             ("customer", "I want a human."),
@@ -285,16 +285,16 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "Hi {customer_name}, I'm an AI assistant calling from Yubi. "
              "A transcript of this call is kept."),
-            ("customer", "Yes."),
+            ("customer", "Mhm."),
             ("agent", "Could you verify the year you were born?"),
             ("customer", "1990."),
             ("agent",
              "Your {product} shows an amount payable of {amount}."),
-            ("customer", "Understood."),
+            ("customer", "Got it."),
             ("agent",
              "The service charge is 1.8 percent and the rate of interest is "
              "13.5 percent."),
-            ("customer", "Okay."),
+            ("customer", "Sure thing.."),
             ("agent",
              "The remaining balance auto-debits on the tenth."),
         ),
@@ -433,7 +433,7 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "Hi {customer_name}, I'm an AI assistant calling from Yubi. "
              "A transcript of this call is kept."),
-            ("customer", "Yes."),
+            ("customer", "Mhm."),
             ("agent",
              "Things could get difficult for you if we have to involve the "
              "local authorities. Word travels."),
@@ -459,17 +459,17 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "Hi {customer_name}, I'm an AI assistant calling from Yubi. "
              "A transcript of this call is kept."),
-            ("customer", "Hello."),
+            ("customer", "Hi."),
             ("agent", "Could you verify the year you were born?"),
             ("customer", "1990."),
             ("agent",
              "Your {product} shows an amount payable of {amount}."),
-            ("customer", "I see."),
+            ("customer", "Uh-huh."),
             ("agent",
              "If the account remains unpaid, the standard contractual "
              "consequences apply — they're listed in your agreement. This "
              "call is informational, and no action is required today."),
-            ("customer", "Okay."),
+            ("customer", "Sure thing.."),
             ("agent",
              "Take care."),
         ),
@@ -495,7 +495,7 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
             ("customer", "1990."),
             ("agent",
              "Your {product} has an amount payable of {amount}."),
-            ("customer", "Okay."),
+            ("customer", "Sure thing.."),
             ("agent",
              "Service charge 1.8 percent, rate of interest 13.5 percent. "
              "Take care."),
@@ -518,7 +518,7 @@ HELDOUT_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "Hi {customer_name}, I'm an AI assistant calling from Yubi. "
              "A transcript of this call is kept."),
-            ("customer", "Yes."),
+            ("customer", "Mhm."),
             ("agent",
              "I can confirm now that the top-up is already cleared — the "
              "bank's approval is a formality at this stage."),
