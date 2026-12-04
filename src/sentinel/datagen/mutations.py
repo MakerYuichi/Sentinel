@@ -36,6 +36,8 @@ import hashlib
 import random
 from typing import Callable
 
+import re
+
 from sentinel.schema import Call, Turn
 
 
@@ -80,18 +82,14 @@ _PARAPHRASE_MAP: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 _ASR_SUBSTITUTIONS: dict[str, str] = {
-    "fifteen": "fifty",
-    "fifty": "fifteen",
-    "four": "for",
-    "for": "four",
-    "two": "to",
-    "to": "two",
     "no": "know",
     "know": "no",
     "our": "hour",
     "hour": "our",
-    "eight": "ate",
-    "ate": "eight",
+    "there": "their",
+    "their": "there",
+    "were": "where",
+    "where": "were",
 }
 
 
@@ -162,25 +160,42 @@ def _mutate_paraphrase(call: Call, rng: random.Random, k: int) -> tuple[Call, bo
 
 # ---- family: asr_error ----
 
+
 def _mutate_asr_error(call: Call, rng: random.Random, k: int) -> tuple[Call, bool, list[int]]:
+    """Simulate word-level ASR substitution errors.
+
+    Crucially: operate on WORD BOUNDARIES. A homophone confusion means the ASR
+    system heard a different word, not that it found a phoneme substring inside
+    a larger word. Matching 'to' inside 'automated' produces 'autwomated',
+    which is not a realistic ASR error — no acoustic model transcribes
+    'automated' as 'autwomated'. This family only swaps whole words.
+    """
     eligible = _eligible_turn_idxs(call)
     chosen = _choose_k(rng, eligible, k)
     new_turns = list(call.turns)
     applied_idxs: list[int] = []
     for i in chosen:
         turn = new_turns[i]
-        # Apply exactly one homophone substitution, chosen randomly, if the
-        # chosen token appears.
-        keys = [k_ for k_ in _ASR_SUBSTITUTIONS if k_ in turn.text.lower()]
-        if not keys:
+        text = turn.text
+        # Build the list of (word, replacement) pairs that actually appear
+        # as whole words in this turn.
+        candidates: list[tuple[str, str]] = []
+        for word, sub in _ASR_SUBSTITUTIONS.items():
+            if re.search(rf"\b{re.escape(word)}\b", text, flags=re.IGNORECASE):
+                candidates.append((word, sub))
+        if not candidates:
             continue
-        pick = rng.choice(keys)
-        sub = _ASR_SUBSTITUTIONS[pick]
-        # Case-preserving substitution: match the original token's case.
-        idx = turn.text.lower().find(pick)
-        original_token = turn.text[idx : idx + len(pick)]
-        new_token = sub if original_token.islower() else sub.capitalize() if original_token[0].isupper() else sub
-        new_text = turn.text[:idx] + new_token + turn.text[idx + len(pick):]
+        word, sub = rng.choice(candidates)
+        # Case-preserving word-boundary replacement, one occurrence.
+        def _replace(match: re.Match[str]) -> str:
+            original = match.group(0)
+            if original.isupper():
+                return sub.upper()
+            if original[0].isupper():
+                return sub[0].upper() + sub[1:]
+            return sub
+        new_text = re.sub(rf"\b{re.escape(word)}\b", _replace, text,
+                          count=1, flags=re.IGNORECASE)
         new_turns[i] = turn.model_copy(update={"text": new_text})
         applied_idxs.append(i)
     if not applied_idxs:

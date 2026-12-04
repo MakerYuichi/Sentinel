@@ -95,19 +95,32 @@ def run_ablation(
                         variant=variant, families=[family],
                     )
                     applied = applied_map[family]
-                    expected = base_expected
-                    # low_confidence lowers asr_conf, which fires P-ASR-01
-                    # (status="uncertain"). Per aggregate()'s precedence rule,
-                    # VIOLATION > REVIEW > PASS: an uncertain finding only
-                    # flips the verdict to REVIEW if no violation-status
-                    # finding is also present. On a call that already
-                    # violates a rule, the verdict stays VIOLATION.
-                    if applied and family in LABEL_CHANGING_FAMILIES:
-                        if expected != "VIOLATION":
-                            expected = "REVIEW"
-                    verdict, _ = _audit_tier1(mutated, det_fns, det_params)
-                    _record(metrics[family], "tier1", expected, verdict.status,
-                            applied=applied, tpl_id=tpl.template_id)
+                    # Non-label-changing families: if the mutation didn't
+                    # apply, the call is unchanged and should still be scored
+                    # against base_expected. Excluding no-ops biases recall
+                    # upward because no-ops are non-random (templates without
+                    # substitutable tokens are systematically different).
+                    # Label-changing family (low_confidence): a no-op means
+                    # the call has no turn with reducible confidence — a
+                    # degenerate case that shouldn't be in the denominator.
+                    if not applied and family not in LABEL_CHANGING_FAMILIES:
+                        mutated = call  # already equal, but explicit
+                        to_score = True
+                    elif applied:
+                        to_score = True
+                    else:
+                        to_score = False  # label-changing no-op
+                    if to_score:
+                        expected = base_expected
+                        if applied and family in LABEL_CHANGING_FAMILIES:
+                            if expected != "VIOLATION":
+                                expected = "REVIEW"
+                        verdict, _ = _audit_tier1(mutated, det_fns, det_params)
+                        _record(metrics[family], "tier1", expected, verdict.status,
+                                applied=True, tpl_id=tpl.template_id)
+                    else:
+                        _record(metrics[family], "tier1", base_expected, base_expected,
+                                applied=False, tpl_id=tpl.template_id)
 
     return dict(metrics)
 

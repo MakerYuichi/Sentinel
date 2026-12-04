@@ -859,3 +859,108 @@ expected_rules*, never the final verdict status.
 024 (byte-identical is not correct). The meta-lesson is: **enforce one
 canonical implementation of the aggregator's precedence rule, and derive
 everything from it.**
+
+---
+
+## Entry 027 — 2026-12-04 — asr_error recall improvement was a denominator artifact
+
+**What the AI did:** `bench/ablation.py`'s family loop skipped scoring when
+`apply_all` returned `applied=False` for a family. For `asr_error`, 25% of
+calls have no ASR-substitutable token; those were excluded from the
+confusion matrix entirely. Because the templates without substitutable tokens
+were also the ones most likely to be correctly caught or missed by Tier 1
+(non-random), the exclusion biased the recall upward.
+
+Observed: asr_error recall 0.933, base recall 0.909. Raw counts at seeds=1:
+base TP=20, FN=2; asr_error TP=14, FN=1 — only 15 violating calls in the
+denominator instead of 22.
+
+**Why it's wrong:** Excluding no-op mutations from the denominator is only
+correct if no-ops are random with respect to outcome. They aren't. Templates
+whose content lacks an ASR-substitutable token are systematically different
+from those that don't — often because they contain the exact keywords a
+detector matches, so Tier 1 already handles them. Excluding them from
+`asr_error`'s denominator hides the calls Tier 1 struggles with.
+
+**Diagnosis:** The `n_applied` column *does* report the denominator (333/440
+for asr_error), so the number is not lied about explicitly. But `recall 0.933`
+next to `n_applied 333` reads as "recall on 333 calls, base is recall on 440
+calls" — a nonsensical comparison. Recall must always be measured against
+the same population the base is measured against, or the comparison is
+meaningless.
+
+**Fix:** For non-label-changing families, include no-op calls in the
+denominator with `expected=base_expected`. The call is unchanged, so its
+verdict is its base verdict; scoring it against base_expected adds TP or FN
+as appropriate. For label-changing families (`low_confidence`), a no-op is
+degenerate (no turn had confidence to lower) and should still be excluded.
+
+**Prevention:** **Any per-family metric must be computed on the same
+population as the base.** If the mutation family's design includes
+probabilistic no-ops (and it should — that's what "select exactly k
+substitutable turns" means), the no-ops either count (as unchanged calls) or
+the whole report is scoped to "on the applied subset." Never mix.
+
+**Recurring theme:** This is the fourth expected-vs-actual or
+denominator-vs-truth mismatch in the project (Entries 024, 027, this, and
+the original `_expected_verdict_status` bug that 024 was about). The common
+pattern is: **the code computes a ratio, and the denominator is subtly the
+wrong population.** For any `X / Y` in the metrics code, name Y explicitly
+in a comment: "Y is the set of calls where [precise condition]."
+
+This is also why the test-rules doc says "print n_templates and n_applied
+next to every rate" — but the deeper truth is that printing them isn't
+enough if the reader compares 0.933-on-333 to 0.909-on-440 as if they were
+on the same axis.
+
+---
+
+## Entry 028 — 2026-12-04 — ASR mutation matched substrings inside words, not whole words
+
+**What the AI did:** `_mutate_asr_error` used `turn.text.lower().find(pick)`
+to locate an ASR substitution key. Because substitution keys like `"to"`,
+`"ate"`, and `"our"` are common substrings of English words, they matched
+*inside* words: `"automated"` → `"autwomated"` (via `"to"` → `"two"`),
+`"date"` → `"deight"` (via `"ate"` → `"eight"`), `"understood"` →
+`"understwood"` (via `"to"` → `"two"`), `"your"` → `"yhour"` (via
+`"our"` → `"hour"`). Every `asr_error` mutation in the ablation was
+producing garbage pseudo-words that no ASR system would generate.
+
+**Why it's wrong:** ASR substitution errors are word-level confusions between
+homophones — the acoustic model heard `"no"` as `"know"`, or `"four"` as
+`"for"`. It never produces `"autwomated"` from `"automated"`, because the
+acoustic model does not decompose words into phoneme substrings and swap
+them. The simulation was modelling something that does not exist.
+
+**Diagnosis:** The bug is invisible in aggregate metrics — `asr_error`
+recall and precision moved in ways that *looked* like ASR noise (they didn't
+look like nonsense because the aggregate numbers are just TP/FP/FN counts).
+The bug only became visible when the false positives were enumerated with
+their before/after diffs, which was the step the correction specifically
+said to do before trusting the numbers. **That enumeration is not optional
+decoration — it's the only thing that distinguishes "real brittleness" from
+"broken mutation."**
+
+**Fix:** Use `re.sub(rf"\b{word}\b", ...)` for word-boundary matching, and
+trim the substitution table to genuinely meaning-preserving homophone pairs:
+`no`/`know`, `our`/`hour`, `there`/`their`, `were`/`where`. Removed numeric
+words (`fifteen`/`fifty`, `four`/`for`, `to`/`two`, `eight`/`ate`) because
+substituting them can change the number in a fee/rate disclosure, which is a
+meaning change, not a surface noise.
+
+**Prevention:** Every mutation family must operate at the correct level of
+granularity. ASR errors are word-level. Paraphrase is phrase-level. Speaker
+swap is turn-level. **Substring matching inside a word is never a valid
+mutation of any family.** The property test that would catch this:
+"for every substitution, the mutated word is a real English word in the
+same syntactic category as the original." That's hard to test mechanically,
+but a lighter version works: "no substitution may change the number of
+digits in the turn, and no substitution may produce a token longer than
+the original by more than 2 characters." Both of those invariants would
+have caught `"automated"` → `"automeightd"` (7 chars added).
+
+**Recurring theme:** Entry 028 was "the denominator is wrong."
+Entry 029 is "the numerator is wrong." Both are cases where **the aggregate
+number was stable-looking enough to be trusted without inspection.** The
+only defense is to enumerate the individual cases and look at them.
+Aggregate metrics cannot lie *to you* — they can only lie by *aggregation*.
