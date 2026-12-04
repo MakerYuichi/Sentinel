@@ -964,3 +964,92 @@ Entry 029 is "the numerator is wrong." Both are cases where **the aggregate
 number was stable-looking enough to be trusted without inspection.** The
 only defense is to enumerate the individual cases and look at them.
 Aggregate metrics cannot lie *to you* — they can only lie by *aggregation*.
+
+---
+
+## Entry 029 — 2026-12-04 — `__post_init__` required equal turn counts across template halves
+
+**What the AI did:** When adding the `variants` enum, I wrote rule 7 in
+`CallTemplate.__post_init__` to require `clean_turns` and `violating_turns`
+to have the same length when both exist. This immediately failed on the
+existing `gold_id01_a` template (9 clean, 5 violating) at import time,
+before any test could run.
+
+**Why it's wrong:** A violating variant often *drops* turns that the clean
+version requires — e.g. `gold_id01_a`'s violating variant omits the AI-
+disclosure and recording-notice turns entirely, which is the violation. The
+two halves are not required to have equal length; that's the point of having
+two halves. The rule conflated "per_turn_asr_conf and extra_turn_times are
+template-wide" with "the two halves must be the same shape." Only the first
+is true.
+
+**Diagnosis:** I did not read the existing 22 templates before writing the
+`__post_init__`. I extrapolated from `gold_id01_a`'s *violating* shape
+(shorter) and `clean_skeleton_golden()` (longer) and assumed all templates
+followed that shape but happened to have equal counts. They don't. The
+validation should have been derived from `build_call`'s actual constraint
+(each half, when rendered, must have a length matching whichever timing
+fields are set), not from an imagined invariant.
+
+**Fix:** Dropped the cross-half equality check. Kept the per-half validation
+for `per_turn_asr_conf` and `extra_turn_times`. Added a regression test
+`test_halves_may_differ_in_length` that asserts a 1-turn clean half and a
+2-turn violating half is accepted, and `test_per_turn_asr_conf_must_match_each_existing_half`
+that asserts the per-half validation still fires.
+
+**Prevention:** When adding a validation to an existing dataclass that has
+users, **first enumerate the current users and verify the validation holds
+for all of them.** `grep -n "CallTemplate(" templates_golden.py` and
+`python -c "from ... import GOLDEN_TEMPLATES; [print(t.template_id, len(t.clean_turns), len(t.violating_turns)) for t in GOLDEN_TEMPLATES]"`
+would have shown that `gold_id01_a` is 9/5 and I'd have immediately seen
+the problem. This is the third time in the project a "reasonable-looking"
+validation clashed with actual data (cf. 024, 026, 029); the defense is
+always the same: look at the data, don't infer the invariant.
+
+**Recurring theme:** every "wrong abstraction" bug in this project shares
+the shape "asserted a general rule from one example." The general fix is
+to derive general rules from the population, not from the case.
+
+---
+
+## Entry 030 — 2026-12-04 — Adding variants broke every consumer of GOLDEN_TEMPLATES
+
+**What the AI did:** Added `variants` to CallTemplate with clean-only and
+violating-only P-TIME-01 templates. Every code path that iterated
+`for variant in ("clean", "violating")` and rendered both halves broke on
+those templates: 11 test failures in one run, all the same class
+(`Call.turns must have >= 1 item`), across four files.
+
+**Why it's wrong:** Adding a field that constrains the *shape* of template
+data (some templates have only one half) means every consumer that assumed
+"both halves always exist" must be updated. I added the field, updated the
+contract tests in `test_templates_golden.py`, but did not audit the other
+consumers: `cli.py`'s main loop, `test_pipeline.py`'s two parametrized
+tests, `test_mutations.py`'s family-coverage test.
+
+**Diagnosis:** The `CallTemplate.__post_init__` allowed clean-only and
+violating-only templates to exist. From that moment, every call site that
+does `build_call(tpl.clean_turns, ...)` unconditionally is a latent bug.
+The compiler can't catch this — Python doesn't track "which fields are
+populated" in a type-checkable way. The failure surfaces at runtime, at the
+first parametrization that hits a metadata template.
+
+**Fix:** Added a `render_variants(tpl)` helper that returns the authored
+halves, and a `turns_for_variant(tpl, variant)` that raises on a
+non-authored variant. Updated all four call sites to use
+`render_variants`. Also fixed `_metrics_block` to score clean-only
+templates against `tpl.violates_rule.value.rule_id`, because clean-only
+templates have empty `expected_rules` and were otherwise invisible in the
+per-rule table.
+
+**Prevention:** When adding a schema field that constrains data shape,
+**grep for every consumer** of the affected fields and update them in the
+same commit. `grep -rn "clean_turns\|violating_turns" src/ tests/` would
+have shown every site. This is the "grep before you commit" discipline
+from Entry 017, applied to a schema change. The rule: **schema changes
+propagate; the change is not complete until every consumer is audited.**
+
+**Recurring theme:** This is the fifth "assumed shape from incomplete
+example" bug (020, 024, 026, 029, 030, 031). The characteristic is: a data
+model change that seems local has a fan-out across consumers that must be
+enumerated. `grep` is the enumeration.

@@ -78,3 +78,20 @@ scenarios.
   VIOLATION > REVIEW > PASS precedence, a violating call stays VIOLATION and
   a clean call becomes REVIEW. The expected status is derived from that
   precedence rule, not set to `REVIEW` unconditionally. See AI_LOG 027.
+
+### What the ablation actually shows
+
+At the current golden bank (440 calls, 8 rules covered):
+
+| family | recall | precision | interpretation |
+|---|---|---|---|
+| base | 0.909 | 0.909 | baseline |
+| asr_error | 0.909 | 0.909 | ASR homophones do not hit pattern-critical words in this bank |
+| disfluency | 0.909 | 0.909 | `"Uh, " + text` preserves every substring — negative control |
+| low_confidence | 0.909 | 1.000 | label-changing family; matches base after aggregate precedence |
+| paraphrase | **0.864** | **0.905** | **Tier 1 brittleness on `"outstanding amount"` → `"amount outstanding"`** |
+
+The paraphrase flip table shows all 8 violating→pass flips are the same
+substitution: `"outstanding amount"` → `"amount outstanding"` on P-ID-02.
+`_ACCOUNT_DETAIL_PATTERNS` contains the first phrase but not the second,
+despite being semantically identical. **This is Tier 2's target.**

@@ -31,3 +31,11 @@ Rules:
   has zero applied calls in a run, its row prints `n/a`.
 - **Effective sample size.** 12–22 templates mutated to N calls is N samples
   of 12–22 distinct scenarios. Always print `n_templates` next to `n_applied`.
+- **The current ASR table is deliberately conservative.** It contains only
+  meaning-preserving homophones (`no`/`know`, `our`/`hour`,
+  `there`/`their`, `were`/`where`). Numeric homophones
+  (`fifteen`/`fifty`, `four`/`for`, `to`/`two`) are excluded because
+  substituting them can change the meaning of a fee/rate disclosure, which
+  would make the mutation a truth-change, not a noise-injection. As a result,
+  `asr_error` does not degrade Tier 1 on the current golden bank — an honest
+  finding, not a defect.
