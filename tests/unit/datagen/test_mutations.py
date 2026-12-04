@@ -161,7 +161,7 @@ def test_fingerprint_stable_across_runs():
     # Frozen hash — update deliberately, with an AI_LOG entry.
     # (This constant is filled in after the first successful run — leave
     # placeholder to force an explicit decision.)
-    EXPECTED_FINGERPRINT = "__UPDATE_ME__"
+    EXPECTED_FINGERPRINT = "da6e92c4fc1e9548507aec5d98631de7bbe68479aeb7d62f27108395ce0d6674"
     if EXPECTED_FINGERPRINT != "__UPDATE_ME__":
         assert fp1 == EXPECTED_FINGERPRINT
 
@@ -187,3 +187,43 @@ def test_at_least_some_templates_apply_per_family(family):
         f"golden bank — its substitution table doesn't match anything. "
         f"Either fix the table or remove the family."
     )
+
+def test_asr_error_uses_word_boundaries():
+    """Regression for AI_LOG 029: ASR substitution must operate on whole words,
+    not substrings inside words. 'automated' must never become 'autwomated'
+    or 'automeightd' — those are not realistic ASR errors.
+
+    Property: for every substituted word, the resulting token must be a word
+    in our substitution table's values, and it must differ from the original
+    token only by a whole-word replacement.
+    """
+    import re
+    from sentinel.datagen.mutations import _ASR_SUBSTITUTIONS
+
+    tpl = GOLDEN_TEMPLATES[0]
+    original = _make_call(tpl)
+    valid_values = set(_ASR_SUBSTITUTIONS.values()) | set(_ASR_SUBSTITUTIONS.keys())
+
+    for seed in range(20):
+        mutated, applied, idxs = mutate(
+            original, base_seed=seed, template_id=tpl.template_id,
+            variant="violating", family="asr_error",
+        )
+        if not applied:
+            continue
+        for i in idxs:
+            before = original.turns[i].text
+            after = mutated.turns[i].text
+            # Extract the set of words that changed (case-insensitive tokens)
+            before_words = set(re.findall(r"\b\w+\b", before.lower()))
+            after_words = set(re.findall(r"\b\w+\b", after.lower()))
+            added = after_words - before_words
+            # Every added token must be a valid substitution value
+            for token in added:
+                assert token in {v.lower() for v in valid_values}, (
+                    f"seed={seed} turn={i}: ASR mutation produced token "
+                    f"{token!r} which is not in the substitution table. "
+                    f"Original: {before!r}, mutated: {after!r}. "
+                    f"This means a substring match happened inside a word."
+                )
+        
