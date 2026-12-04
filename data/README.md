@@ -48,3 +48,34 @@ appears in the "Cross-rule fires" block directly under the per-rule table.
 This means per-rule precision understates broad detectors; cross-rule fires
 are the honest view of "how often does this rule fire on calls that aren't
 about it."
+
+## Dev bank (Tier 2 calibration set)
+
+Dev is the set Phase 5 tunes the Tier 2 threshold pair on. Not out-of-sample;
+heldout is. Dev MAY reuse policy `tier2_examples` phrasing (that's the clear
+zone). The heldout tier2_examples containment check does NOT apply to dev.
+
+**Calibration sample comes from mutation, not seeds.** Seeds vary slot values
+only; the embedding score for "Hello Arjun" and "Hello Nisha" is nearly
+identical. Dev is rendered, then mutated with `mutations_dev.py` tables
+(paraphrase, ASR, disfluency) at many seeds — the mutation output is the
+calibration sample. One global threshold pair (clear zone, uncertain band),
+pooled across rules. Per-rule thresholds from 1 positive + 1 negative per
+rule are not meaningful.
+
+**Dev structural-only — reversal of an earlier plan.** The Phase 3 plan
+originally gave dev golden's behavior contract (expected_rules firing
+assertions). Changed in Phase 3.2: Tier 2 calibration needs authored labels,
+not Tier 1 assertions. Recorded in AI_LOG 034. The cost is that a mislabeled
+dev template goes unnoticed by the test suite; mitigation is authoring against
+the rule title and policy clause, not the detector pattern files.
+
+## Known limitation: permitted language set
+
+`_PERMITTED_LANGUAGES` is hardcoded in `src/sentinel/tier1/metadata.py` as
+`{en, hi, hi-en, en-in, hi-in}` despite its comment saying "fixed in policy".
+It is not in `policy.yaml`. This conflicts with the thresholds-in-YAML rule
+and is a likely defense question. Move to a policy config key
+(`permitted_languages`) in Phase 4 or note as known limitation. Dev's
+P-LANG-01 violating template uses `"bn"` (Bengali), which is correctly
+outside the permitted set.

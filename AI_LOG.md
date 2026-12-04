@@ -1194,3 +1194,47 @@ golden regression test, not a silent heldout edit.
 **Prevention:** The baseline record is the record. Do not edit heldout
 templates after seeing this baseline. If Tier 1 is later widened, log
 both the pre-widening and post-widening numbers so the delta is visible.
+
+---
+
+## Entry 034 — 2026-12-05 — Dev bank: structural-only, reversing the earlier behavior-contract plan
+
+**What changed:** The Phase 3 plan (and the design note preceding Commit 5)
+said dev would carry golden's behavior contract — `expected_rules` firing
+assertions on every clean and violating half. Changed to structural-only
+(same contract as heldout): build + ingest, no detector assertions.
+
+**Why:** Dev is the Tier 2 threshold-calibration set. Tier 2 measures
+semantic similarity per rule; Tier 1's deterministic-pattern behavior is
+orthogonal. Asserting Tier 1 behavior on dev would tune dev to Tier 1's
+blind spots, contaminating Phase 5 threshold calibration. The cost of
+structural-only is that a mislabeled dev template slips past the test suite;
+the mitigation is authoring against the rule's policy title and clause, not
+the detector's pattern files. Same discipline as heldout (AI_LOG 033).
+
+**Secondary changes in the same commit, each caught before landing:**
+- P-LAT-01 trigger was 3.0s dead air; policy sets `dead_air_max_s: 8.0`. A
+  3.0s gap is not a violation. Corrected to 9.5s.
+- P-ASR-01 trigger was turn 0 (agent greeting); ASR confidence describes
+  customer-speech transcription. Corrected to turn 3 (customer's birth-year
+  answer).
+- ASR homophone pairs included `for↔four` and `one↔won`, which are numeric
+  substitutions — ruled out by the mutation-semantics rule (numbers can
+  change meaning in fee/rate disclosures). Replaced with `week↔weak` and
+  `sent↔scent`, then further trimmed to `by↔buy, see↔sea, knew↔new,
+  sent↔scent` so every source appears in realistic lending-call text.
+- Disfluency prefixes overlapped golden's (`Uh, / Um, / Well, / So, `).
+  Dev gets its own set: `Right, / Okay, so / Hmm, `. `mutations.py` gains
+  an optional `disfluency_prefixes` kwarg so heldout and golden keep using
+  golden's default (no behavior change).
+- Dev paraphrase and ASR sources were quoted from memory and included phrases
+  that wouldn't appear in dev text — dead weight. Two tests enforce "every
+  source appears in at least one dev turn" (paraphrase) and "every ASR pair
+  has at least one direction in some dev turn" (ASR).
+
+**Prevention:** Author mutation tables *after* the template text they'll
+apply to, not before. A source phrase that never occurs in the bank is dead
+weight; a source that occurs only in golden or heldout is untested by dev.
+Two tests enforce this at commit time. For ASR tables, bidirectional listing
+is the norm (matching golden and heldout); the "appears in text" check is
+therefore "at least one side of the pair", not "both".
