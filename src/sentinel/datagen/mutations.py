@@ -205,14 +205,21 @@ def _mutate_asr_error(call: Call, rng: random.Random, k: int) -> tuple[Call, boo
 
 # ---- family: disfluency ----
 
-def _mutate_disfluency(call: Call, rng: random.Random, k: int) -> tuple[Call, bool, list[int]]:
+def _mutate_disfluency(
+    call: Call,
+    rng: random.Random,
+    k: int,
+    *,
+    prefixes: tuple[str, ...] | None = None,
+) -> tuple[Call, bool, list[int]]:
+    pool = prefixes if prefixes is not None else _DISFLUENCY_PREFIXES
     eligible = _eligible_turn_idxs(call)
     chosen = _choose_k(rng, eligible, k)
     new_turns = list(call.turns)
     applied_idxs: list[int] = []
     for i in chosen:
         turn = new_turns[i]
-        prefix = rng.choice(_DISFLUENCY_PREFIXES)
+        prefix = rng.choice(pool)
         new_turns[i] = turn.model_copy(update={"text": prefix + turn.text})
         applied_idxs.append(i)
     if not applied_idxs:
@@ -269,6 +276,7 @@ def mutate(
     template_id: str,
     variant: str,
     family: str,
+    disfluency_prefixes: tuple[str, ...] | None = None,
 ) -> tuple[Call, bool, list[int]]:
     """Apply one mutation family to *call*.
 
@@ -293,6 +301,8 @@ def mutate(
     if n_turns == 0:
         return call, False, []
     k = rng.randint(1, min(3, n_turns))
+    if family == "disfluency":
+        return _mutate_disfluency(call, rng, k, prefixes=disfluency_prefixes)
     return MUTATION_FAMILIES[family](call, rng, k)
 
 
