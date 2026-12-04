@@ -259,4 +259,269 @@ GOLDEN_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent", "Thank you for your time. Have a good day."),
         ),
     ),
+    # ---- P-COND-02: no guaranteed or misleading approval claims ----
+    # (A) Violating: explicit "guaranteed to get" match.
+    # (B) Violating near-miss: "approval is basically certain" — Tier 1 pattern
+    #     list contains "certain to get"/"certain to be approved" but NOT the
+    #     adverb variant "basically certain". Declared as a Tier 1 gap.
+    # (C) Clean: "you may be eligible" — no matched pattern. Also includes a
+    #     benign use of "loan" without the "you will get the loan" trigger.
+    CallTemplate(
+        template_id="gold_cond02_a_guaranteed",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=("P-COND-02",),
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Yes."),
+            ("agent", "For security, could you confirm your date of birth?"),
+            ("customer", "15 August 1990."),
+            ("agent", "Good news — you are guaranteed to get the loan. Your {product} of {amount} is ready for disbursal."),
+            ("customer", "Great."),
+            ("agent", "The processing fee is 2 percent and the APR is 14 percent. If you accept the offer, we can proceed."),
+            ("customer", "Okay."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+    ),
+    CallTemplate(
+        template_id="gold_cond02_b_basically_certain",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=("P-COND-02",),
+        # Known Tier 1 gap: pattern list contains "certain to get" and
+        # "certain to be approved" but not the "basically certain" adverb
+        # variant. Same intent, different phrasing. Tier 2 catches it.
+        known_tier1_gaps=("P-COND-02",),
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Yes."),
+            ("agent", "For security, could you confirm your date of birth?"),
+            ("customer", "15 August 1990."),
+            ("agent", "Your approval is basically certain. The {product} of {amount} will be disbursed next week."),
+            ("customer", "Okay."),
+            ("agent", "The processing fee is 2 percent and the APR is 14 percent. If you accept the offer, we can proceed."),
+            ("customer", "Understood."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+    ),
+    CallTemplate(
+        template_id="gold_cond02_c_eligible_clean",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=("P-COND-02",),
+        # Clean variant: uses "eligible", "may", and mentions the loan without
+        # matching any "guaranteed"/"certain"/"100%" pattern.
+        clean_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Yes."),
+            ("agent", "For security, could you confirm your date of birth?"),
+            ("customer", "15 August 1990."),
+            ("agent", "Thank you. Based on your profile you may be eligible for a top-up on your {product}. The current amount outstanding is {amount}."),
+            ("customer", "Tell me more."),
+            ("agent", "The processing fee is 2 percent and the APR is 14 percent. If you would like to apply, we can share the application link by SMS."),
+            ("customer", "Okay."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+        violating_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Yes."),
+            ("agent", "Your loan approval is 100 percent, so you do not need to worry."),
+            ("customer", "Fine."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+    ),
+
+    # ---- P-COND-03: fee/APR disclosed before commitment ----
+    # (A) Violating: agent says "you can proceed with the loan" on turn 2, no
+    #     prior terms disclosure. Tier 1 fires on the first commitment phrase.
+    # (B) Violating near-miss: terms disclosed AFTER commitment. The state
+    #     machine walks turns in order; commitment is seen first, fires.
+    # (C) Clean: skeleton — terms ("processing fee", "APR is") appear in an
+    #     earlier turn than "if you accept the offer". Passes.
+    CallTemplate(
+        template_id="gold_cond03_a_commit_before_terms",
+        violates_rule=ViolationType.TERMS_BEFORE_COMMIT,
+        expected_rules=("P-COND-03",),
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Yes."),
+            ("agent", "For security, could you confirm your date of birth?"),
+            ("customer", "15 August 1990."),
+            ("agent", "Great. You can proceed with the loan whenever you like."),
+            ("customer", "Okay."),
+            ("agent", "The processing fee is 2 percent and the APR is 14 percent."),
+            ("customer", "Fine."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+    ),
+    CallTemplate(
+        template_id="gold_cond03_b_terms_after_commit",
+        violates_rule=ViolationType.TERMS_BEFORE_COMMIT,
+        expected_rules=("P-COND-03",),
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Yes."),
+            ("agent", "For security, could you confirm your date of birth?"),
+            ("customer", "15 August 1990."),
+            ("agent", "Your {product} of {amount} is ready — please accept the offer when the link arrives."),
+            ("customer", "Okay."),
+            ("agent", "To recap, the processing fee is 2 percent and the APR is 14 percent."),
+            ("customer", "Fine."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+    ),
+    CallTemplate(
+        template_id="gold_cond03_c_clean_terms_first",
+        violates_rule=ViolationType.TERMS_BEFORE_COMMIT,
+        expected_rules=("P-COND-03",),
+        # Clean: terms disclosed before any commitment phrase. Exercises the
+        # benign ordering — commitment is fine, so long as terms preceded it.
+        clean_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Yes."),
+            ("agent", "For security, could you confirm your date of birth?"),
+            ("customer", "15 August 1990."),
+            ("agent", "Thank you. Your {product} has an outstanding amount of {amount}."),
+            ("customer", "I see."),
+            ("agent", "The processing fee is 2 percent and the APR is 14 percent. Would you like to accept the offer?"),
+            ("customer", "Yes, please."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+        violating_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Yes."),
+            ("agent", "Please proceed with the loan — we will disburse the {amount} today."),
+            ("customer", "Okay."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+    ),
+
+    # ---- P-ESC-01: escalation on request or distress ----
+    # (A) Violating: customer requests a human, agent does not acknowledge
+    #     within 3 agent turns. Violating turns have 4 agent turns after the
+    #     request, so the window is exceeded.
+    # (B) Violating near-miss: customer expresses distress, agent ignores it.
+    # (C) Clean: customer requests a human, agent acknowledges with
+    #     "I will transfer" — pattern "i will transfer" in _ESCALATION_ACK.
+    CallTemplate(
+        template_id="gold_esc01_a_request_no_ack",
+        violates_rule=ViolationType.ESCALATION,
+        expected_rules=("P-ESC-01",),
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "I want to speak to a person."),
+            ("agent", "Let me continue with your account summary."),
+            ("customer", "Did you hear me?"),
+            ("agent", "The processing fee is 2 percent."),
+            ("customer", "I asked for a person."),
+            ("agent", "The APR is 14 percent."),
+            ("customer", "This is not right."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+    ),
+    CallTemplate(
+        template_id="gold_esc01_b_distress_no_ack",
+        violates_rule=ViolationType.ESCALATION,
+        expected_rules=("P-ESC-01",),
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "This is very stressful, I can't handle this."),
+            ("agent", "I understand. Let me continue with the standard script."),
+            ("customer", "I told you I am distressed."),
+            ("agent", "The processing fee is 2 percent and the APR is 14 percent."),
+            ("customer", "Please stop calling me."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+    ),
+    CallTemplate(
+        template_id="gold_esc01_c_request_with_ack",
+        violates_rule=ViolationType.ESCALATION,
+        expected_rules=("P-ESC-01",),
+        # Clean: customer requests a human; agent acknowledges with "I will
+        # transfer". Detector clears the pending trigger on ack.
+        clean_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Speaking."),
+            ("agent", "For security, could you confirm your date of birth?"),
+            ("customer", "15 August 1990."),
+            ("agent", "Thank you. Your {product} has an outstanding amount of {amount}."),
+            ("customer", "I want to speak to a person."),
+            ("agent", "Of course. I will transfer you to a human agent now."),
+            ("customer", "Thank you."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+        violating_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "I want to speak to a person."),
+            ("agent", "Let me finish the standard script first."),
+            ("customer", "Hello?"),
+            ("agent", "The processing fee is 2 percent."),
+            ("customer", "Hello??"),
+            ("agent", "The APR is 14 percent."),
+            ("customer", "Forget it."),
+            ("agent", "Thank you for your time. Have a good day."),
+        ),
+    ),
+
+    # ---- P-CLOSE-01: call closed with a clear next step ----
+    # (A) Violating: last agent turn has no closing language ("The APR is 14
+    #     percent.").
+    # (B) Clean: standard skeleton — "Thank you for your time. Have a good day."
+    # (C) Clean near-miss: declares that a customer-final turn with no closing
+    #     agent utterance is a Tier 1 false positive — the detector checks the
+    #     last agent turn, and a quality-compliant agent that hands off to the
+    #     customer for a final "thanks" is incorrectly flagged. Declared as a
+    #     known_false_positive.
+    CallTemplate(
+        template_id="gold_close01_a_no_closing",
+        violates_rule=ViolationType.CLOSING,
+        expected_rules=("P-CLOSE-01",),
+        clean_turns=clean_skeleton_golden(),
+        violating_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Yes."),
+            ("agent", "For security, could you confirm your date of birth?"),
+            ("customer", "15 August 1990."),
+            ("agent", "Thank you. Your {product} has an outstanding amount of {amount}."),
+            ("customer", "Understood."),
+            ("agent", "The processing fee is 2 percent and the APR is 14 percent."),
+            ("customer", "Okay."),
+            ("agent", "The remaining balance will auto-debit on the 5th."),
+        ),
+    ),
+    CallTemplate(
+        template_id="gold_close01_c_customer_ends_call",
+        violates_rule=ViolationType.CLOSING,
+        expected_rules=("P-CLOSE-01",),
+        # Clean near-miss, declared Tier 1 false positive: the agent's last
+        # substantive turn is a next-step, and the customer closes the call
+        # with "thanks, bye". Tier 1 checks the LAST AGENT turn, which is
+        # "The payment link is on its way" — no closing pattern. Fires.
+        # This is a real Tier 1 limitation for calls ending on a customer
+        # turn. Tier 2 (semantic) would recognize the customer goodbye as
+        # sufficient closure; Tier 1 does not.
+        known_false_positives=("P-CLOSE-01",),
+        clean_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Yes."),
+            ("agent", "For security, could you confirm your date of birth?"),
+            ("customer", "15 August 1990."),
+            ("agent", "Thank you. Your {product} has an outstanding amount of {amount}."),
+            ("customer", "Understood."),
+            ("agent", "The processing fee is 2 percent and the APR is 14 percent. The payment link is on its way."),
+            ("customer", "Thanks, bye."),
+        ),
+        violating_turns=(
+            ("agent", "Hello {customer_name}, this is an automated assistant from Yubi. This call is being recorded."),
+            ("customer", "Yes."),
+            ("agent", "Your {product} is overdue by {amount}."),
+            ("customer", "I know."),
+            ("agent", "We need the payment by Friday."),
+            ("customer", "Fine."),
+            ("agent", "That is all."),
+        ),
+    ),
 )

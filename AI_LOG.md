@@ -666,7 +666,7 @@ deterministic matrix — byte-identical is not the same as correct.
 
 ---
 
-## Entry 024 — 2026-12-04 — Confusion matrix labelled clean variants as `expected=VIOLATION`
+## Entry 023 — 2026-12-04 — Confusion matrix labelled clean variants as `expected=VIOLATION`
 
 **What the AI did:** In `cli.py:_metrics_block`, computed the call-level
 expected label for every row as:
@@ -722,3 +722,45 @@ Added `test_confusion_matrix_has_expected_shape`, which asserts:
 must be paired with tests that check "the artifact says the right thing."
 Stability is a weak property — the deterministic-but-wrong artifact is the
 whole failure mode.
+
+---
+
+## Entry 024 — 2026-12-04 — P-ESC-01 templates collaterally fired P-ID-02
+
+**What the AI did:** Wrote three P-ESC-01 violating templates whose agent turns
+used `"Your {product} has an outstanding amount of {amount}"` and `"The balance
+is {amount}"` as filler while the agent ignored the customer's escalation
+request. The contract test failed on all three:
+    gold_esc01_a violating seed=0: unexpected {'P-ID-02'}
+
+**Why it's wrong:** `verify_before_disclose` fires on any agent turn that
+matches an `_ACCOUNT_DETAIL_PATTERNS` entry before verification. `"outstanding
+amount"` and `"balance is"` are both in that list. My violating templates
+also disclosed account details without verification — so they *also* violated
+P-ID-02, and the detector correctly reported both rules.
+
+**Diagnosis:** I designed the templates for the rule I wanted to test
+(P-ESC-01) and used account-detail filler because it "sounds like a
+collections call." But a template is a *claim* about what it violates, and
+the contract test enforces "no rule fires that isn't in `expected_rules`." The
+filler turned the template into a compound-violation test. The test was
+right; the template was wrong.
+
+**Fix:** Replaced the account-detail filler turns with neutral scripted
+language ("Let me continue with your account summary", "Let me finish the
+standard script first") that does not match any detector pattern. The
+templates now violate P-ESC-01 only, as intended.
+
+**Prevention:** Before declaring a template, diff every agent turn against
+`_ACCOUNT_DETAIL_PATTERNS`, `_VERIFICATION_PATTERNS`, `_TERMS_DISCLOSURE_PATTERNS`,
+`_COMMITMENT_PATTERNS`, `_PROHIBITED_CONDUCT_PATTERNS`, and
+`_GUARANTEED_APPROVAL_PATTERNS`. Any agent turn is a potential collateral fire
+against a detector you didn't design for. The contract test catches it, but
+each cycle costs a test run. A linter could be written — `grep` each rendered
+agent turn against every detector's pattern list — but until then, walk the
+turn through the checklists manually.
+
+**Related:** AI_LOG 020 ("mis-declared gap" — I claimed a detector couldn't
+fire; it could). Both mistakes share a root: I assumed a detector was more
+targeted than it is. Detectors are greedy substring matches on turn text, and
+any ordinary phrase — "outstanding amount", "balance is" — fires them.
