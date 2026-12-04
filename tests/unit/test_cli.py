@@ -72,3 +72,33 @@ def test_detector_collision_detected(monkeypatch):
         cli.main(["--bank", "golden", "--seeds", "1", "--sample", "0",
                   "--seed", "0", "--bulk", "0"])
     assert "collision" in str(exc.value)
+
+def test_confusion_matrix_has_expected_shape():
+    """Regression for AI_LOG 024: clean variants were labelled VIOLATION.
+
+    For the current golden bank (11 templates, all single-rule), the confusion
+    matrix must have:
+      - expected PASS -> predicted PASS > 0
+      - expected VIOLATION -> predicted VIOLATION > 0
+      - expected REVIEW row all zero (no template emits uncertain today)
+    """
+    import re
+    _, out, _ = _capture(["--bank", "golden", "--seeds", "2", "--sample", "0",
+                          "--seed", "0", "--bulk", "0"])
+    # Find the confusion block and parse rows like "PASS    <n> <n> <n>"
+    in_block = False
+    rows: dict[str, list[int]] = {}
+    for line in out.splitlines():
+        if "three-class confusion" in line:
+            in_block = True
+            continue
+        if in_block:
+            m = re.match(r"\s*(PASS|VIOLATION|REVIEW)\s+(\d+)\s+(\d+)\s+(\d+)\s*$", line)
+            if m:
+                rows[m.group(1)] = [int(m.group(i)) for i in (2, 3, 4)]
+    assert set(rows) == {"PASS", "VIOLATION", "REVIEW"}, f"matrix rows: {rows}"
+    # Diagonal must be nonzero
+    assert rows["PASS"][0] > 0, f"expected PASS -> predicted PASS is zero: {rows['PASS']}"
+    assert rows["VIOLATION"][1] > 0, f"expected VIOLATION -> predicted VIOLATION is zero: {rows['VIOLATION']}"
+    # REVIEW row zero (no uncertain-emitting template today)
+    assert rows["REVIEW"] == [0, 0, 0], f"expected REVIEW row should be zero: {rows['REVIEW']}"

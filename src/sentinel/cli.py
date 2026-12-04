@@ -135,8 +135,12 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
     # Call-level three-class confusion
     conf: dict[tuple[str, str], int] = defaultdict(int)
     for r in rows:
-        expected = _expected_verdict_status(_expected_rule_set(r["template"]))
+        if r["variant"] == "clean":
+            expected = "PASS"
+        else:
+            expected = _expected_verdict_status(_expected_rule_set(r["template"]))
         conf[(expected, r["verdict"].status)] += 1
+
     lines.append("")
     lines.append("Call-level three-class confusion:")
     classes = ("PASS", "VIOLATION", "REVIEW")

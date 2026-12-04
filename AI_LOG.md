@@ -604,7 +604,7 @@ gap wasn't a gap — it was a misunderstanding.
 
 ---
 
-## Entry 0211 — 2026-12-04 — f-string backslash in a `Predicted` header broke collection
+## Entry 021 — 2026-12-04 — f-string backslash in a `Predicted` header broke collection
 
 **What the AI did:** Wrote `f"{'expected \\ predicted':>22}"` in
 `cli.py:_metrics_block`. Python 3.11 rejects backslashes inside f-string
@@ -631,3 +631,94 @@ backslash out of the expression part.
 3.11. Pre-compute any string that needs an escape. Add a CI lint check:
 `ruff` rule `F541` / an `ast` walk for `JoinedStr` containing a `FormattedValue`
 whose `expression` contains a backslash — or just `ruff format` + review.
+
+## Entry 022 — 2026-12-04 — Confusion matrix labelled clean variants as `expected=VIOLATION`
+
+**What the AI did:** In `cli.py:_metrics_block`, computed the call-level
+expected label as `_expected_verdict_status(_expected_rule_set(r["template"]))`
+for every row, clean and violating. `_expected_rule_set` returns
+`set(tpl.expected_rules)`, and every template's `expected_rules` contains the
+rule it *violates*. For clean variants that is the wrong question — the clean
+variant is expected PASS, not VIOLATION.
+
+Result: the confusion matrix showed `expected VIOLATION → PASS: 220,
+VIOLATION: 220` and `expected PASS → 0 0 0`. All 220 clean calls were being
+scored as if they should have been violations.
+
+**Why it's wrong:** `expected_rules` on a template describes the rules the
+*violating variant* violates. The clean variant is the same template with the
+violation removed; its expected label is PASS unconditionally (declared
+`known_false_positives` still expect PASS, because a declared FP is a known
+limitation of the detector, not a real finding).
+
+**Diagnosis:** The per-rule table was correct (it scores per rule per variant),
+so the bug only showed in the summary matrix. The matrix was measuring
+"violating calls predicted as VIOLATION" against both halves of the bank.
+If left unchecked, it would have reported 100% call-level recall.
+
+**Fix:** Branch on `r["variant"]`: `"clean"` → `"PASS"`, `"violating"` →
+precedence rule. See `cli.py:_metrics_block`.
+
+**Prevention:** A test that asserts the confusion matrix has nonzero diagonal
+and zero off-diagonal for the current golden bank. The current
+`test_metrics_table_byte_identical_across_runs` would not catch a wrong-but-
+deterministic matrix — byte-identical is not the same as correct.
+
+---
+
+## Entry 024 — 2026-12-04 — Confusion matrix labelled clean variants as `expected=VIOLATION`
+
+**What the AI did:** In `cli.py:_metrics_block`, computed the call-level
+expected label for every row as:
+
+    expected = _expected_verdict_status(_expected_rule_set(r["template"]))
+
+for both clean and violating variants. `_expected_rule_set` returns
+`set(tpl.expected_rules)`, and every template's `expected_rules` contains the
+rule the *violating* variant violates. For clean variants that is the wrong
+question — the clean variant is expected PASS.
+
+Printed output showed:
+
+    expected PASS        0      0      0
+    expected VIOLATION 220    220      0
+
+All 220 clean calls and all 220 violating calls were bucketed into
+`expected=VIOLATION`, so the matrix read as "half of all VIOLATIONS predicted
+PASS, half predicted VIOLATION" — mathematically impossible (220 = 200
+correct + 20 correct, and 220 = 200 correct + 20 wrong, but attributed to
+the wrong row).
+
+**Diagnosis:** Two ways to see it:
+1. `expected PASS` is all zero — impossible for a bank with clean variants.
+2. The per-rule table showed `TP = 200` for the four covered rules with
+   `FP = 0, FN = 20`. If the per-rule table is right, the call-level matrix
+   cannot have 220 wrong predictions in the VIOLATION row.
+
+The per-rule table was right. The matrix wasn't. The discrepancy resolved
+because 220 happens to equal the number of clean rows, which was double-
+labelled into the VIOLATION bucket.
+
+**Fix:** Branch on `r["variant"]`:
+    - `"clean"` → `expected = "PASS"` (declared FPs still expect PASS — a
+      declared FP means "the detector will fire on this clean call", not
+      "the call is a violation").
+    - `"violating"` → `_expected_verdict_status(...)` (same precedence rule as
+      `aggregate()`).
+
+Post-fix confusion: `PASS→PASS=200`, `PASS→VIOLATION=20` (declared FP),
+`VIOLATION→PASS=20` (declared gap), `VIOLATION→VIOLATION=200`. This is the
+honest matrix — every off-diagonal cell is accounted for by a declaration on
+a template.
+
+**Prevention:** The pre-fix test `test_metrics_table_byte_identical_across_runs`
+passed on the broken output. **Byte-identical is not the same as correct.**
+Added `test_confusion_matrix_has_expected_shape`, which asserts:
+  - all three expected classes appear in the matrix
+  - the diagonal is nonzero
+  - the REVIEW row is all zero (no uncertain-emitting template today)
+
+**Recurring theme (see Entry 013):** tests that check "the artifact is stable"
+must be paired with tests that check "the artifact says the right thing."
+Stability is a weak property — the deterministic-but-wrong artifact is the
+whole failure mode.
