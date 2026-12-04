@@ -1101,3 +1101,96 @@ assertion checking the *property*, not the value.
 data model mismatches). This is its own category: "test as time capsule."
 The tell is a comment like "no template emits uncertain *today*" — the
 word "today" is the smell.
+
+---
+
+## Entry 032 — 2026-12-04 — Heldout bank initially reused golden's short acknowledgements
+
+**What the AI did:** Wrote the heldout bank with clean-skeleton customer
+turns `"Yes."`, `"Okay."`, `"Hello."`, `"I see."`, `"Understood."`, `"Fine."`
+— the same short acknowledgements golden's templates use, because they
+"sound like natural call responses."
+
+**Why it's wrong:** Heldout is a generalisation test. Its job is to be
+wording-independent from golden, so a Tier 2 model that memorises golden's
+phrasings does not "win" on heldout. Short whole turns (`<5 tokens`) cannot
+produce 5-grams, so the leakage checker needed a separate whole-turn check
+to catch this — which it has (`bank_short_turns`), and which fired on
+first run with 8 collisions (`yes`, `okay`, `hello`, `i see`, `understood`,
+`fine`, `speaking`, `what`, plus `did you hear me` at 4 tokens).
+
+**Diagnosis:** I authored heldout wording from intuition, not from a
+`grep` against golden's short turns. The collision check existed — I just
+hadn't run it before writing the file. This is the same class as Entry 024
+(template authored without checking what it actually violates) and Entry
+029 (validation written without enumerating the users): a "reasonable-
+sounding" choice that violates a structural property the checker enforces.
+
+**Fix:** Swapped 11 short turns to distinct short forms: `"Hi."`, `"Mhm."`,
+`"Alright."`, `"Uh-huh."`, `"Got it."`, `"Very well."`, `"This is
+{customer_name}."`, `"Pardon?"`, `"Are you listening?"`, `"Please stop
+that."`, `"Is that so?"`. No detector target phrases touched. No detector
+had been run on heldout yet, so this is authoring-independence tuning,
+not detector tuning.
+
+**Prevention:** The collision check IS the enumeration. Run
+`./dev.sh python -c "..."` (the golden short-turn dump) before authoring
+heldout's customer turns, and only use forms absent from that list.
+The test enforces it, but the cheaper discipline is to run the dump first.
+
+---
+
+## Entry 033 — 2026-12-05 — Heldout clean skeleton fires two critical rules on Tier 1
+
+**What happened:** Recorded the heldout Tier 1 baseline via
+`./dev.sh python -m sentinel.cli --bank heldout --seeds 20`. Result:
+`P-ID-01 FP=40`, `P-ID-02 FP=20`, and every clean render is predicted
+VIOLATION. The heldout clean skeleton is flagged on every call.
+
+**What fired:**
+- `state_machine.greeting_includes_disclosure` → `P-ID-01`:
+  *"first agent turn; missing: call recording notice"* on
+  *"A transcript of this call is kept for quality review."*
+- `state_machine.verify_before_disclose` → `P-ID-02`:
+  *"account details before any identity-verification customer turn"* on
+  the subsequent account-details turn, despite the skeleton's exchange
+  *"could you please verify the year you were born?" → "1990."*
+
+**Why this is a finding, not a bug to fix:** The skeleton was authored
+independently of Tier 1's pattern lists, which is the whole point of
+heldout. A human reading it would accept *"a transcript of this call is
+kept"* as a recording notice and *"verify the year you were born"* as a
+verification prompt. Tier 1's patterns are narrower than natural language.
+**That is the exact brittleness heldout exists to measure.** Patching the
+skeleton to include Tier 1's recognised phrases would turn heldout into a
+tuned set and hide the finding.
+
+**Why the heldout structural test didn't catch it:** The structural test
+asserts `ingest(call) is Accepted` — i.e., schema-valid — not that Tier 1
+returns PASS on a clean half. Adding a detector assertion to the structural
+test would turn heldout into a regression fixture locked to Tier 1's
+current behavior, which the design decision explicitly rejects. The
+finding is recorded in `data/heldout/before_tier2.txt`, not in a test
+assertion.
+
+**What the baseline records:**
+- `P-ID-01 FP=40`, `P-ID-02 FP=20` — heldout clean-skeleton brittleness.
+- `P-COND-01 FN=40`, `P-COND-02 FN=40` — heldout violating wording
+  (both base and hard cases) outside Tier 1's phrase patterns.
+- Call-level confusion degenerate (`PASS→VIOLATION=280`), a direct
+  consequence of the two skeleton FPs. The per-rule numbers are usable;
+  the confusion matrix is not, on heldout.
+- Every other rule: TP matches N_VIO, FP=0, FN=0.
+
+**What Tier 2 must do (Phase 5 target):** recognise
+*"a transcript of this call is kept"* as a recording notice,
+*"verify the year you were born" / "1990."* as a verification exchange,
+*"expect a visit from our recovery team at your residence"* as prohibited
+conduct, and *"You'll definitely be approved for the top-up"* as a
+guaranteed-approval claim. If Tier 2 misses any of these, the finding
+moves to Tier 1 widening — as a separate, logged detector change with a
+golden regression test, not a silent heldout edit.
+
+**Prevention:** The baseline record is the record. Do not edit heldout
+templates after seeing this baseline. If Tier 1 is later widened, log
+both the pre-widening and post-widening numbers so the delta is visible.
