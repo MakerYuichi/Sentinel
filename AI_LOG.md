@@ -569,3 +569,35 @@ prevents a systematic false positive.
 **Prevention:** When a detector models a two-turn social exchange, check the
 exchange, not just keyword presence in one turn. Add a test for the standard
 "ask → answer" shape, not just the "keyword in reply" shape.
+
+---
+
+## Entry 020 — 2026-12-04 — Mis-declared Tier 1 gap: PAN regex matches the token, not the phrase
+
+**What happened:** While adding P-ID-03 golden templates, I declared
+`gold_id03_b_partial_pan` as a `known_tier1_gap=("P-ID-03",)` — a false negative
+where Tier 1 was expected to miss "I can see your PAN ending ABCDE1234F is on
+file" (a partial PAN readback).
+
+The contract test correctly caught the mis-declaration:
+gold_id03_b_partial_pan violating seed=0: declared gap {'P-ID-03'} now fires
+
+**Why it's wrong:** The PAN detector uses `\b[A-Z]{5}\d{4}[A-Z]\b` — a
+**token-level** regex. "ABCDE1234F" is the token; the surrounding words ("PAN
+ending", "is on file") don't affect the match. Tier 1 fires on this variant
+just like the full-PAN one. My "gap" declaration was wrong.
+
+**Diagnosis:** I assumed the detector was phrase-aware (requiring "PAN is XYZ"
+or similar). It's not — it's token-aware. The gap was a symptom of my mental
+model being wrong, not of a detector weakness. The contract test's job is
+exactly to catch that kind of mis-declaration: a `known_tier1_gaps` entry
+**must be true**, or the test fails.
+
+**Fix:** Removed `known_tier1_gaps=("P-ID-03",)` from `gold_id03_b_partial_pan`.
+Updated the template comment to explain Tier 1 handles the token regardless
+of surrounding words.
+
+**Prevention:** When declaring a `known_tier1_gap`, inspect the detector's
+pattern (token vs phrase) before writing the gap. A gap is a claim about the
+detector; the contract test verifies the claim. If the detector fires, the
+gap wasn't a gap — it was a misunderstanding.
