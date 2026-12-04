@@ -764,3 +764,98 @@ turn through the checklists manually.
 fire; it could). Both mistakes share a root: I assumed a detector was more
 targeted than it is. Detectors are greedy substring matches on turn text, and
 any ordinary phrase — "outstanding amount", "balance is" — fires them.
+
+---
+
+## Entry 025 — 2026-12-04 — Mutation code called `dataclasses.replace()` on Pydantic `Turn`
+
+**What the AI did:** Wrote `mutations.py` using `from dataclasses import replace`
+and `replace(turn, text=...)` / `replace(call, turns=...)` to construct
+mutated turns and calls. Every mutation family failed with:
+    TypeError: replace() should be called on dataclass instances
+
+**Why it's wrong:** `sentinel.schema.Turn` and `Call` are Pydantic
+`BaseModel` subclasses, not `@dataclass`es. `dataclasses.replace()` requires
+`_is_dataclass_instance(obj)` — it explicitly refuses Pydantic models. The
+correct equivalent is `model.model_copy(update={...})`, which returns a new
+model with selected fields replaced and the rest copied.
+
+**Diagnosis:** I read `schema.py` earlier in the project (it was pasted to me
+when I asked for the call schema), and I confirmed `Turn` has
+`Field(ge=0)` constraints, `model_validator`s, etc. Then I wrote mutation
+code as if it were a dataclass. Two independent mistakes:
+1. `replace()` is the stdlib answer for dataclasses; `model_copy()` is the
+   Pydantic answer. I reached for the stdlib one.
+2. The `@dataclass(frozen=True)` pattern in `templates_golden.py`
+   (`CallTemplate`, `Slots`) primed the assumption. But `Call` and `Turn` are
+   *not* dataclasses — they're validated models, which is why they can carry
+   `Field` constraints and `model_validator`s.
+
+**Why this hid itself:** `test_mutation_preserves_structure[paraphrase]`
+**passed**. The paraphrase table happened not to match any key in
+`gold_id01_a`'s clean turns, so `_mutate_paraphrase` returned
+`(call, False, [])` without ever calling `replace()`. That's exactly the
+"probabilistic no-op masks bugs" failure mode flagged in the design review —
+a family that applied to zero turns passed the mutation test that only
+checked "structure is preserved if applied".
+
+**Fix:** Replaced every `replace(obj, **changes)` with
+`obj.model_copy(update=changes)`. Also added
+`test_at_least_some_templates_apply_per_family`, which asserts every family
+applies to at least one template in the bank, so a dead substitution table
+cannot hide as "no-op."
+
+**Prevention:** Before writing code that operates on `Call` / `Turn`, grep for
+the model class: `grep -n "^class.*BaseModel" src/sentinel/schema.py`. If it
+inherits from `BaseModel`, use `model_copy(update=...)`. If it's decorated
+`@dataclass`, use `replace()`. The two are visually similar in use, which is
+the trap. Add a comment at the top of `mutations.py` noting the schema uses
+Pydantic models, not dataclasses, so the next reader doesn't make the same
+mistake.
+
+**Recurring theme:** This is the third "wrong abstraction" bug (020: token
+vs phrase; 023b: call-site vs definition-site monkeypatch; 026: dataclass vs
+Pydantic). The pattern is: **a design choice made elsewhere in the project
+shapes what code here is correct**, and forgetting that shape produces a
+failure that looks like a typo but is a model error.
+
+---
+
+## Entry 026 — 2026-12-04 — Ablation miscalculated expected for low-confidence family
+
+**What the AI did:** In `bench/ablation.py`, computed expected verdict for
+the `low_confidence` family as unconditionally `"REVIEW"` when the mutation
+applied. Result: `low_confidence` recall was 0.500 — exactly half the
+population.
+
+**Why it's wrong:** `aggregate()` implements VIOLATION > REVIEW > PASS
+precedence: if any finding has `status="violation"`, verdict is VIOLATION,
+*even if* an uncertain finding is also present. For a violating call where
+`low_confidence` adds an uncertain P-ASR-01 finding, the call's verdict
+remains VIOLATION — expected stays VIOLATION, actual is VIOLATION → TP. For
+a clean call, uncertain forces REVIEW → TP. My unconditional `"REVIEW"`
+mislabelled all 220 violating rows as expected=REVIEW while actual was
+VIOLATION → FN. Half the calls.
+
+**Diagnosis:** Same class of error as Entry 024. **The expected status must
+exactly match the aggregator's precedence rule.** This is now the third time
+in this project (024 confusion matrix, 024 pre-fix `_expected_verdict_status`,
+027 ablation). The recurring pattern: whenever expected-status logic is
+written anywhere, it must be derived from `aggregate()`, not from first
+principles about what "should" happen.
+
+**Fix:** Compute expected for `low_confidence` as `base_expected` when
+`base_expected == "VIOLATION"`, else `"REVIEW"`. This mirrors the aggregator's
+rule exactly.
+
+**Prevention:** The `_expected_verdict_status` helper in `cli.py` already
+encodes this rule. The ablation should reuse it, not re-implement. Extracted
+to a shared helper in a follow-up commit. Additionally: **any code that
+computes an expected verdict must call the shared helper, not branch on
+mutation family.** The branch should only determine *which rules are added to
+expected_rules*, never the final verdict status.
+
+**Recurring theme:** see also AI_LOG 013 (tests without failure modes) and
+024 (byte-identical is not correct). The meta-lesson is: **enforce one
+canonical implementation of the aggregator's precedence rule, and derive
+everything from it.**
