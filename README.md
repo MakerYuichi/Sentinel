@@ -95,3 +95,28 @@ The paraphrase flip table shows all 8 violating→pass flips are the same
 substitution: `"outstanding amount"` → `"amount outstanding"` on P-ID-02.
 `_ACCOUNT_DETAIL_PATTERNS` contains the first phrase but not the second,
 despite being semantically identical. **This is Tier 2's target.**
+
+## Leakage
+
+Every pair of template banks (golden, heldout, dev, handwritten, retrieval)
+is checked for leakage by `tests/unit/datagen/test_no_leakage.py`. A leak is:
+
+- Any 5-gram shared between the two banks' turns (hard fail).
+- Any whole short turn (<5 tokens) shared between the two banks (hard fail;
+  short turns can't produce 5-grams, so this catches "Yes, speaking." dupes).
+- Any slot value (name / amount / product) shared, with amount compared by
+  numeric value ("₹5,000" == "Rs 5000" == "5k").
+- Any violating-metadata trigger tuple per rule: `started_at + customer_tz`
+  for P-TIME-01, `language` for P-LANG-01, `per_turn_asr_conf` for P-ASR-01,
+  `extra_turn_times` for P-LAT-01. **Clean metadata may overlap** — a normal
+  10:00 IST call is the same valid case in every bank.
+
+Shared 4-grams are reported (for review) but do not fail — policy-required
+vocabulary ("outstanding amount of", "your date of birth") will naturally
+appear in every bank's violating templates, and banning it would force
+unnatural held-out wording without testing anything.
+
+Handwritten calls have no `BankSlots`; instead, `test_handwritten_no_slot_overlap`
+asserts that no slot value from any bank appears in handwritten text
+(case-insensitive, word-boundary match). Write handwritten calls with names,
+amounts, and products that appear in no bank.
