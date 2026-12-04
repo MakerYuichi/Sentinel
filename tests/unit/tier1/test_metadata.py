@@ -119,7 +119,11 @@ from sentinel.policy import LatencyParams
 from sentinel.tier1.metadata import latency_and_dead_air
 
 
-LAT_PARAMS = LatencyParams(dead_air_max_s=8.0, response_latency_max_s=5.0)
+LAT_PARAMS = LatencyParams(
+    dead_air_max_s=8.0,
+    response_latency_max_s=5.0,
+    talk_over_max_s=2.0,
+)
 
 
 @pytest.mark.rule("P-LAT-01", case="pass")
@@ -169,5 +173,24 @@ def test_no_turns_vacuous():
     # single turn -> no pairs -> no findings
     call = make_call(turns=[
         make_turn(0, speaker="agent", start=0.0, end=3.0, text="hello"),
+    ])
+    assert latency_and_dead_air(call, LAT_PARAMS) == []
+
+def test_talk_over_violation():
+    """Overlap > talk_over_max_s (2.0) is a violation."""
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", start=0.0, end=10.0, text="long speech"),
+        make_turn(1, speaker="customer", start=5.0, end=8.0, text="interrupt"),
+    ])
+    findings = latency_and_dead_air(call, LAT_PARAMS)
+    assert len(findings) == 1
+    assert "talk-over" in findings[0].reason
+
+
+def test_talk_over_within_limit_passes():
+    """Overlap <= talk_over_max_s (2.0) is normal conversational overlap."""
+    call = make_call(turns=[
+        make_turn(0, speaker="agent", start=0.0, end=5.0, text="a"),
+        make_turn(1, speaker="customer", start=4.0, end=6.0, text="b"),
     ])
     assert latency_and_dead_air(call, LAT_PARAMS) == []

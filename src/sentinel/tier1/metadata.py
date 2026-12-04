@@ -87,18 +87,46 @@ def language_match(call: Call, params: Any) -> list[Finding]:
 
 @detector("metadata.latency_and_dead_air")
 def latency_and_dead_air(call: Call, params: Any) -> list[Finding]:
+    """P-LAT-01: detects dead air, response latency, AND talk-over.
+
+    - dead air: gap between any two turns > dead_air_max_s
+    - response latency: customer→agent gap > response_latency_max_s
+    - talk-over: overlap (prev.end - curr.start) > talk_over_max_s
+    """
     dead_max = params.dead_air_max_s
     resp_max = params.response_latency_max_s
+    talk_max = params.talk_over_max_s
     findings: list[Finding] = []
     turns = call.turns
     for i in range(1, len(turns)):
         prev = turns[i - 1]
         curr = turns[i]
         gap = curr.start - prev.end
-        if gap <= 0:
+
+        if gap < 0:
+            # Talk-over: previous turn ends after current starts.
+            overlap = -gap
+            if overlap > talk_max:
+                findings.append(Finding(
+                    rule_id="P-LAT-01",
+                    tier="tier1",
+                    status="violation",
+                    evidence=(Evidence(
+                        turn_idx=i,
+                        start=curr.start,
+                        end=curr.end,
+                        text_masked=mask_and_truncate(curr.text),
+                        note=f"talk-over {overlap:.1f}s > {talk_max:.1f}s (turns {i-1}→{i})",
+                    ),),
+                    confidence=1.0,
+                    reason=f"talk-over {overlap:.1f}s exceeds limit {talk_max:.1f}s",
+                ))
             continue
 
-        # dead-air check: any gap
+        if gap == 0:
+            continue
+
+        # Dead air: any gap beyond dead_air_max_s
         if gap > dead_max:
             findings.append(Finding(
                 rule_id="P-LAT-01",
@@ -109,14 +137,14 @@ def latency_and_dead_air(call: Call, params: Any) -> list[Finding]:
                     start=curr.start,
                     end=curr.end,
                     text_masked=mask_and_truncate(curr.text),
-                    note=f"dead air {gap:.1f}s > {dead_max:.1f}s (between turns {i-1} and {i})",
+                    note=f"dead air {gap:.1f}s > {dead_max:.1f}s (turns {i-1}→{i})",
                 ),),
                 confidence=1.0,
                 reason=f"dead air {gap:.1f}s exceeds limit {dead_max:.1f}s",
             ))
             continue
 
-        # response-latency check: customer -> agent
+        # Response latency: customer→agent gap beyond resp_max
         if prev.speaker == "customer" and curr.speaker == "agent" and gap > resp_max:
             findings.append(Finding(
                 rule_id="P-LAT-01",

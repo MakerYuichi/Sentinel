@@ -49,6 +49,7 @@ class LatencyParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
     dead_air_max_s: float = Field(gt=0.0)
     response_latency_max_s: float = Field(gt=0.0)
+    talk_over_max_s: float = Field(gt=0.0)
 
 
 # ---------- implemented detectors (5 in 2.1c, grows through 2.5) ----------

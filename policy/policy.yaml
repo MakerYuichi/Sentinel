@@ -156,6 +156,7 @@ rules:
     config:
       dead_air_max_s: 8.0
       response_latency_max_s: 5.0
+      talk_over_max_s: 2.0
 
   - id: P-CLOSE-01
     title: Call closed with a clear next step
