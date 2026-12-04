@@ -79,18 +79,38 @@ def test_mutation_is_deterministic_per_seed(family):
     # We assert determinism, not novelty.
 
 
-@pytest.mark.parametrize("family", sorted(MUTATION_FAMILIES))
-def test_mutation_at_least_one_turn_changed_when_applied(family):
+def _applicable_family_template_pairs():
+    """Enumerate (family, template_id) pairs where `mutate` returns applied=True
+    on that template's authored half. Excludes no-op cases from parametrization
+    so the test never skips."""
+    pairs = []
+    for family in sorted(MUTATION_FAMILIES):
+        for tpl in GOLDEN_TEMPLATES:
+            # Pick the authored half. If both exist, use violating (the more
+            # interesting half — mutation of a violating call is the case the
+            # ablation cares about).
+            variant = "violating" if tpl.variants != "clean" else "clean"
+            original = _make_call(tpl, variant=variant, seed=0)
+            _, applied, _ = mutate(
+                original, base_seed=0, template_id=tpl.template_id,
+                variant=variant, family=family,
+            )
+            if applied:
+                pairs.append((family, tpl.template_id, variant))
+    return pairs
+
+
+@pytest.mark.parametrize("family,tpl_id,variant", _applicable_family_template_pairs())
+def test_mutation_at_least_one_turn_changed_when_applied(family, tpl_id, variant):
     """No silent no-ops: if applied=True, at least one turn's relevant field
     differs from the original."""
-    tpl = GOLDEN_TEMPLATES[0]
-    original = _make_call(tpl)
+    tpl = next(t for t in GOLDEN_TEMPLATES if t.template_id == tpl_id)
+    original = _make_call(tpl, variant=variant, seed=0)
     mutated, applied, idxs = mutate(
         original, base_seed=0, template_id=tpl.template_id,
-        variant="violating", family=family,
+        variant=variant, family=family,
     )
-    if not applied:
-        pytest.skip("mutation not applicable to this template")
+    assert applied, "parametrization guarantees applied=True"
     assert idxs, "applied=True but no turn indexes changed"
     if family == "low_confidence":
         for i in idxs:
@@ -101,7 +121,9 @@ def test_mutation_at_least_one_turn_changed_when_applied(family):
         )
 
 
-@pytest.mark.parametrize("family", sorted(MUTATION_FAMILIES))
+_NON_LABEL_CHANGING_FAMILIES = tuple(sorted(f for f in MUTATION_FAMILIES if f not in LABEL_CHANGING_FAMILIES))
+
+@pytest.mark.parametrize("family", _NON_LABEL_CHANGING_FAMILIES)
 def test_asr_error_does_not_change_asr_conf(family):
     """Only low_confidence changes asr_conf. All others leave it alone."""
     if family in LABEL_CHANGING_FAMILIES:

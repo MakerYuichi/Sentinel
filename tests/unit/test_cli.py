@@ -103,3 +103,12 @@ def test_confusion_matrix_has_expected_shape():
     assert rows["VIOLATION"][1] > 0, f"expected VIOLATION -> predicted VIOLATION is zero: {rows['VIOLATION']}"
     # REVIEW row zero (no uncertain-emitting template today)
     assert rows["REVIEW"] == [0, 0, 0], f"expected REVIEW row should be zero: {rows['REVIEW']}"
+
+
+def test_bulk_block_runs_without_error():
+    """Regression for AI_LOG 031 addendum: the bulk loop must iterate only
+    authored halves. A small --bulk run exercises that path."""
+    rc, out, _ = _capture(["--bank", "golden", "--seeds", "1", "--sample", "0",
+                           "--seed", "0", "--bulk", "20"])
+    assert rc == 0, "bulk loop crashed; see AI_LOG 031 addendum"
+    assert "Bulk throughput (--bulk 20):" in out

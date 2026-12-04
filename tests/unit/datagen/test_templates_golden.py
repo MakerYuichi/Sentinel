@@ -43,7 +43,11 @@ def _findings_for(call, detector_fns, detector_params):
     return out
 
 
-@pytest.mark.parametrize("tpl", GOLDEN_TEMPLATES, ids=lambda t: t.template_id)
+_CLEAN_CAPABLE = tuple(t for t in GOLDEN_TEMPLATES if t.variants in ("both", "clean"))
+_VIOLATING_CAPABLE = tuple(t for t in GOLDEN_TEMPLATES if t.variants in ("both", "violating"))
+
+
+@pytest.mark.parametrize("tpl", _CLEAN_CAPABLE, ids=lambda t: t.template_id)
 def test_golden_clean_contract(tpl, detector_fns, detector_params):
     if tpl.variants == "violating":
         pytest.skip("violating-only template has no clean half")
@@ -70,7 +74,7 @@ def test_golden_clean_contract(tpl, detector_fns, detector_params):
         )
 
 
-@pytest.mark.parametrize("tpl", GOLDEN_TEMPLATES, ids=lambda t: t.template_id)
+@pytest.mark.parametrize("tpl", _VIOLATING_CAPABLE, ids=lambda t: t.template_id)
 def test_golden_violating_contract(tpl, detector_fns, detector_params):
     if tpl.variants == "clean":
         pytest.skip("clean-only template has no violating half")

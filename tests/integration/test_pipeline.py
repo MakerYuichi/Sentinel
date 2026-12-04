@@ -28,7 +28,11 @@ def det():
     return fns, params
 
 
-@pytest.mark.parametrize("tpl", GOLDEN_TEMPLATES, ids=lambda t: t.template_id)
+_CLEAN_CAPABLE = tuple(t for t in GOLDEN_TEMPLATES if t.variants in ("both", "clean"))
+_VIOLATING_CAPABLE = tuple(t for t in GOLDEN_TEMPLATES if t.variants in ("both", "violating"))
+
+
+@pytest.mark.parametrize("tpl", _CLEAN_CAPABLE, ids=lambda t: t.template_id)
 def test_each_template_clean_produces_pass_with_no_undeclared_fp(tpl, det):
     """Only runs on templates with a clean half."""
     if tpl.variants == "violating":
@@ -49,7 +53,7 @@ def test_each_template_clean_produces_pass_with_no_undeclared_fp(tpl, det):
         )
 
 
-@pytest.mark.parametrize("tpl", GOLDEN_TEMPLATES, ids=lambda t: t.template_id)
+@pytest.mark.parametrize("tpl", _VIOLATING_CAPABLE, ids=lambda t: t.template_id)
 def test_each_template_violating_fires_expected_rule(tpl, det):
     """Only runs on templates with a violating half."""
     if tpl.variants == "clean":
