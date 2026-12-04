@@ -42,7 +42,7 @@ def _param(label, module, exists_today):
 
 @pytest.mark.parametrize("label,module,should_exist", [
     _param("golden",      "sentinel.datagen.templates_golden",   True),
-    _param("heldout",     "sentinel.datagen.templates_heldout",  False),
+    _param("heldout",     "sentinel.datagen.templates_heldout",  True),
     _param("dev",         "sentinel.datagen.templates_dev",      False),
     _param("handwritten", "sentinel.datagen.handwritten",        False),
     _param("retrieval",   "sentinel.datagen.retrieval_corpus",   False),
