@@ -48,3 +48,22 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
                     f"{item.nodeid}: @pytest.mark.rule only accepts case=; "
                     f"got extra kwargs {sorted(set(kwargs) - {'case'})}"
                 )
+
+# ---------------------------------------------------------------------------
+# Shared fixtures for detector-driven tests (added Commit 4 of Phase 3.1)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def detector_params():
+    from pathlib import Path
+    from sentinel.policy import load_rules
+    policy = Path(__file__).resolve().parents[1] / "policy" / "policy.yaml"
+    return {r.tier1: r.params for r in load_rules(policy)}
+
+
+@pytest.fixture(scope="module")
+def detector_fns():
+    import sentinel.tier1  # noqa: F401 — populate registry
+    from sentinel.tier1 import registry
+    return {name: registry.get(name) for name in registry.names()}
