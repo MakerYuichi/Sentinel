@@ -81,6 +81,8 @@ class CallTemplate:
     started_at: str = "2026-12-03T10:00:00+05:30"  # inside 8-19 window
     known_tier1_gaps: tuple[str, ...] = ()       # expected false negatives
     known_false_positives: tuple[str, ...] = ()  # expected false positives
+    per_turn_asr_conf: tuple[float, ...] = ()
+    extra_turn_times: tuple[tuple[float, float], ...] = ()
 
     def __post_init__(self) -> None:
         if self.violates_rule.value.rule_id not in self.expected_rules:
@@ -96,6 +98,17 @@ class CallTemplate:
                 )
         if not self.clean_turns or not self.violating_turns:
             raise ValueError(f"{self.template_id}: clean_turns and violating_turns must be non-empty")
+        
+        if self.per_turn_asr_conf and len(self.per_turn_asr_conf) != len(self.clean_turns):
+            raise ValueError(
+                f"{self.template_id}: per_turn_asr_conf length "
+                f"({len(self.per_turn_asr_conf)}) != turn count ({len(self.clean_turns)})"
+            )
+        if self.extra_turn_times and len(self.extra_turn_times) != len(self.clean_turns):
+            raise ValueError(
+                f"{self.template_id}: extra_turn_times length "
+                f"({len(self.extra_turn_times)}) != turn count ({len(self.clean_turns)})"
+            )
 
 
 def _assign_timings(n_turns: int, rng: random.Random) -> list[tuple[float, float]]:
@@ -123,16 +136,20 @@ def build_call(
     asr_conf: float = 0.95,
 ) -> Call:
     """Render the turns and construct a validated Call with realistic timings."""
-    times = _assign_timings(len(turns), rng)
+    if template.extra_turn_times:
+        times = template.extra_turn_times
+    else:
+        times = _assign_timings(len(turns), rng)
     turn_objs = []
     for i, ((speaker, raw_text), (start, end)) in enumerate(zip(turns, times)):
+        turn_conf = template.per_turn_asr_conf[i] if template.per_turn_asr_conf else asr_conf
         turn_objs.append(Turn(
             idx=i,
             speaker=speaker,  # type: ignore[arg-type]
             start=start,
             end=end,
             text=render(raw_text, slots),
-            asr_conf=asr_conf,
+            asr_conf=turn_conf,
         ))
     return Call(
         call_id=call_id,

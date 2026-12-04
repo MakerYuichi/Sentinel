@@ -83,3 +83,47 @@ def test_build_call_produces_valid_call():
     assert call.turns[1].start - call.turns[0].end <= 1.2
     # started_at is inside the P-TIME-01 window (8-19 IST)
     assert call.started_at.hour == 10
+
+def test_build_call_respects_per_turn_asr_conf():
+    from sentinel.datagen.taxonomy import ViolationType
+    tpl = CallTemplate(
+        template_id="t",
+        violates_rule=ViolationType.IDENTITY_GREETING,
+        expected_rules=("P-ID-01",),
+        clean_turns=(("agent", "hi"), ("customer", "ok")),
+        violating_turns=(("agent", "hi"), ("customer", "ok")),
+        per_turn_asr_conf=(0.95, 0.3),
+    )
+    slots = draw_slots(random.Random(1), BANK)
+    call = build_call(tpl.clean_turns, slots=slots, rng=random.Random(1), template=tpl)
+    assert call.turns[0].asr_conf == 0.95
+    assert call.turns[1].asr_conf == 0.3
+
+
+def test_build_call_respects_extra_turn_times():
+    from sentinel.datagen.taxonomy import ViolationType
+    tpl = CallTemplate(
+        template_id="t",
+        violates_rule=ViolationType.IDENTITY_GREETING,
+        expected_rules=("P-ID-01",),
+        clean_turns=(("agent", "a"), ("customer", "b")),
+        violating_turns=(("agent", "a"), ("customer", "b")),
+        extra_turn_times=((0.0, 3.0), (10.0, 12.0)),
+    )
+    slots = draw_slots(random.Random(1), BANK)
+    call = build_call(tpl.clean_turns, slots=slots, rng=random.Random(1), template=tpl)
+    assert call.turns[0].start == 0.0
+    assert call.turns[1].start == 10.0
+
+
+def test_build_call_rejects_mismatched_per_turn_asr_conf():
+    from sentinel.datagen.taxonomy import ViolationType
+    with pytest.raises(ValueError, match="per_turn_asr_conf length"):
+        CallTemplate(
+            template_id="t",
+            violates_rule=ViolationType.IDENTITY_GREETING,
+            expected_rules=("P-ID-01",),
+            clean_turns=(("agent", "a"), ("customer", "b")),
+            violating_turns=(("agent", "a"), ("customer", "b")),
+            per_turn_asr_conf=(0.95,),
+        )
