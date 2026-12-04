@@ -538,3 +538,34 @@ is invoked.
 **Prevention:** Meta-tests that check what tests *exist* must read source, not
 rely on what a particular run happened to collect. Same reasoning as a linter
 scanning a file vs an interpreter executing it.
+
+---
+
+## Entry 019 — 2026-12-04 — P-ID-02 required keyword in customer reply, not verification exchange
+
+**What happened:** The golden clean skeleton — a fully compliant call with
+"agent asks for DOB → customer says '15 August 1990' → agent mentions
+outstanding amount" — was flagged by P-ID-02. The skeleton was correct; the
+detector was wrong.
+
+**Why it's wrong:** `verify_before_disclose` required the **customer turn**
+to contain a verification keyword ("dob", "date of birth", "last 4", etc.).
+A real verification exchange is **agent asks, customer answers**. The customer
+answers with a bare date ("15 August 1990"), which doesn't match the keyword
+list. So real-world compliant calls were flagged as violations — a false
+positive on **every** normal verification exchange.
+
+**Diagnosis:** The detector modelled the *content* of the verification turn,
+not the *exchange*. A verification exchange has two turns: the agent's
+question, the customer's answer. The customer's answer need not contain any
+specific word — their role in the exchange is the signal.
+
+**Fix:** Track `agent_asked_verification`. When the agent turn matches a
+verification pattern, set the pending flag. The **next customer turn** sets
+`verified = True` regardless of content — because the customer is answering
+the verification question. This matches the real shape of the exchange and
+prevents a systematic false positive.
+
+**Prevention:** When a detector models a two-turn social exchange, check the
+exchange, not just keyword presence in one turn. Add a test for the standard
+"ask → answer" shape, not just the "keyword in reply" shape.

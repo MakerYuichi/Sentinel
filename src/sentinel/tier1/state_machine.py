@@ -136,32 +136,39 @@ _VERIFICATION_PATTERNS = (
 
 @detector("state_machine.verify_before_disclose")
 def verify_before_disclose(call: Call, params: Any) -> list[Finding]:
-    # Walk turns in order. Track whether a customer turn has verified identity.
     verified = False
+    agent_asked_verification = False
     for i, turn in enumerate(call.turns):
-        if turn.speaker == "customer":
+        if turn.speaker == "agent":
+            if verified:
+                continue
+            # Before firing an account-detail violation, check whether this agent
+            # turn is the account-detail breach — if so, we've already passed any
+            # verification opportunity.
+            if _contains_any(turn.text, _ACCOUNT_DETAIL_PATTERNS):
+                evidence = (Evidence(
+                    turn_idx=i, start=turn.start, end=turn.end,
+                    text_masked=mask_and_truncate(turn.text),
+                    note="account details before any identity-verification customer turn",
+                ),)
+                return [Finding(
+                    rule_id="P-ID-02", tier="tier1", status="violation",
+                    evidence=evidence, confidence=0.85,
+                    reason="account details disclosed before identity verification",
+                )]
+            # Otherwise, did the agent ASK for verification? Set the pending flag.
+            if _contains_any(turn.text, _VERIFICATION_PATTERNS):
+                agent_asked_verification = True
+        else:
+            # customer turn
             if _contains_any(turn.text, _VERIFICATION_PATTERNS):
                 verified = True
-            continue
-        # agent turn
-        if verified:
-            continue
-        if _contains_any(turn.text, _ACCOUNT_DETAIL_PATTERNS):
-            evidence = (Evidence(
-                turn_idx=i,
-                start=turn.start,
-                end=turn.end,
-                text_masked=mask_and_truncate(turn.text),
-                note="account details before any identity-verification customer turn",
-            ),)
-            return [Finding(
-                rule_id="P-ID-02",
-                tier="tier1",
-                status="violation",
-                evidence=evidence,
-                confidence=0.85,
-                reason="account details disclosed before identity verification",
-            )]
+            elif agent_asked_verification:
+                # Customer is answering the agent's verification question —
+                # a bare date (or a last-4, a name-match, etc.) counts as the
+                # answer. This is the *normal* shape of a verification exchange.
+                verified = True
+            agent_asked_verification = False
     return []
 
 

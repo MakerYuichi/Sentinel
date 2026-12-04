@@ -286,3 +286,18 @@ def test_no_agent_turns_vacuous():
         make_turn(0, speaker="customer", text="hello"),
     ])
     assert closing_present(call, params={}) == []
+    
+@pytest.mark.rule("P-ID-02", case="pass")
+def test_verification_exchange_with_bare_date_response():
+    """Agent asks for DOB, customer replies with a bare date — that's a normal
+    verification exchange, not an account-detail violation."""
+    call = make_call(turns=[
+        make_turn(0, speaker="agent",
+                  text="For security, could you confirm your date of birth?"),
+        make_turn(1, speaker="customer", start=2.0, end=3.0,
+                  text="15 August 1990."),
+        make_turn(2, speaker="agent", start=3.0, end=5.0,
+                  text="Thank you. Your outstanding balance is 12,500 rupees."),
+    ])
+    assert verify_before_disclose(call, params={}) == []
+
