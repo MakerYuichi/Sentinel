@@ -39,3 +39,12 @@ Rules:
   would make the mutation a truth-change, not a noise-injection. As a result,
   `asr_error` does not degrade Tier 1 on the current golden bank — an honest
   finding, not a defect.
+
+## Reading the per-rule table
+
+The per-rule FP column counts only each rule's own templates. A clean call
+about rule X that fires rule Y is NOT counted in rule Y's FP column — it
+appears in the "Cross-rule fires" block directly under the per-rule table.
+This means per-rule precision understates broad detectors; cross-rule fires
+are the honest view of "how often does this rule fire on calls that aren't
+about it."

@@ -149,6 +149,38 @@ def _confusion_counts(rows: list[dict[str, Any]]) -> dict[tuple[str, str], int]:
     return dict(conf)
 
 
+def _counts_cross_rule(rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """Pure counter: cross-rule fires — a rule that fired but wasn't expected.
+
+    For every row (clean or violating), compute fired - rules_to_score.
+    For each firing rule, count it under that variant.
+
+    Returns {fired_rule_id: {"clean": n, "violating": m}}.
+
+    This is the complement of _counts_per_rule. _counts_per_rule scores each
+    row only against the rule the template is about; this scores it against
+    every rule that fired but wasn't in the row's rules_to_score.
+
+    A clean call about P-ID-01 firing P-ID-02 is a cross-rule FP.
+    A violating call about P-ID-01 firing P-ESC-01 is a cross-rule fire on a
+    violation — the call's verdict is still VIOLATION, but the extra finding
+    is worth seeing.
+    """
+    out: dict[str, dict[str, int]] = defaultdict(lambda: {"clean": 0, "violating": 0})
+    for r in rows:
+        tpl = r["template"]
+        fired = {f.rule_id for f in r["findings"]}
+        if tpl.variants == "clean":
+            rules_to_score = {tpl.violates_rule.value.rule_id}
+        else:
+            rules_to_score = set(tpl.expected_rules)
+        cross = fired - rules_to_score
+        for rid in cross:
+            out[rid][r["variant"]] += 1
+    return dict(out)
+
+
+
 def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
     """Deterministic, byte-identical across runs. No timing, no wall-clock."""
     lines: list[str] = []
@@ -172,6 +204,21 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
             f"{rule.id:10} {rule.severity:6} {c['n_clean']:>7} {c['n_vio']:>6} "
             f"{c['tp']:>4} {c['fp']:>4} {c['fn']:>4}  {', '.join(note_bits) or '-'}"
         )
+
+    cross = _counts_cross_rule(rows)
+    lines.append("")
+    lines.append("Cross-rule fires (rule fired but not in the row's expected_rules):")
+    if not cross:
+        lines.append("  none")
+    else:
+        for rid in sorted(cross):
+            c = cross[rid]
+            bits = []
+            if c["clean"]:
+                bits.append(f"{c['clean']} on clean calls")
+            if c["violating"]:
+                bits.append(f"{c['violating']} on violating calls")
+            lines.append(f"  {rid}: {', '.join(bits)}")
 
     conf = _confusion_counts(rows)
     lines.append("")
