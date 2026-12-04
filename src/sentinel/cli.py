@@ -1,0 +1,279 @@
+"""Sentinel Phase 4 runner.
+
+Loads a template bank, renders calls (each template × clean/violating × seeds),
+runs each call through ingest -> tier1 -> aggregate, prints a per-rule
+precision table, a call-level three-class confusion matrix, and a few sample
+verdicts with masked evidence spans.
+
+Then runs a separate bulk-throughput block (--bulk N) using the same templates
+cycled to N calls, printed apart from the metrics so the metrics table is
+byte-identical across runs.
+
+Exit codes:
+    0   normal completion (even with gaps or misses — this is a report)
+    1   crash, zero calls processed, or an unhandled exception in a call
+
+Safety:
+    - ground truth = authored expected_rules. Declared gaps never subtract.
+    - two rules sharing one detector name → hard error at startup.
+"""
+
+from __future__ import annotations
+
+import argparse
+import random
+import sys
+import time
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+from sentinel.datagen.template_types import BankSlots, CallTemplate, build_call, draw_slots
+from sentinel.datagen.taxonomy import ViolationType, by_rule_id
+from sentinel.ingest import Accepted, Rejected, ingest
+from sentinel.policy import load_rules
+from sentinel.tier1 import registry
+from sentinel.verdict import Verdict, aggregate
+
+
+POLICY_PATH = Path(__file__).resolve().parents[2] / "policy" / "policy.yaml"
+
+
+def _load_bank(bank: str) -> tuple[tuple[CallTemplate, ...], BankSlots]:
+    if bank == "golden":
+        from sentinel.datagen.templates_golden import GOLDEN_SLOTS, GOLDEN_TEMPLATES
+        return GOLDEN_TEMPLATES, GOLDEN_SLOTS
+    # heldout / dev land in Phase 3.2d / 3.2e.
+    raise SystemExit(f"unknown bank {bank!r} (available: golden)")
+
+
+def _assert_no_detector_collision(rules: list[Any]) -> None:
+    seen: dict[str, str] = {}
+    for r in rules:
+        if r.tier1 in seen:
+            raise SystemExit(
+                f"detector collision: rules {seen[r.tier1]!r} and {r.id!r} "
+                f"both use tier1={r.tier1!r}"
+            )
+        seen[r.tier1] = r.id
+
+
+def _expected_rule_set(tpl: CallTemplate) -> set[str]:
+    """Authored ground truth. Gaps never subtract. This is the whole point."""
+    return set(tpl.expected_rules)
+
+
+def _expected_verdict_status(expected_rules: set[str]) -> str:
+    """Match aggregate()'s precedence exactly: violation > uncertain > pass."""
+    statuses = {by_rule_id(rid).emits_status for rid in expected_rules}
+    if "violation" in statuses:
+        return "VIOLATION"
+    if "uncertain" in statuses:
+        return "REVIEW"
+    return "PASS"
+
+
+def _run_one(call_payload: dict[str, Any],
+             det_fns: dict[str, Any],
+             det_params: dict[str, Any]) -> tuple[Verdict, list[Any]]:
+    ing = ingest(call_payload)
+    if isinstance(ing, Rejected):
+        return aggregate(ing, ()), []
+    findings: list[Any] = []
+    for name, fn in det_fns.items():
+        findings.extend(fn(ing.call, det_params[name]))
+    return aggregate(ing, findings), findings
+
+
+def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
+    """Deterministic, byte-identical across runs. No timing, no wall-clock."""
+    lines: list[str] = []
+
+    per_rule: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"n_clean": 0, "n_vio": 0, "tp": 0, "fp": 0, "fn": 0,
+                 "declared_gap": 0, "declared_fp": 0}
+    )
+    for r in rows:
+        tpl = r["template"]
+        fired = {f.rule_id for f in r["findings"]}
+        for rid in tpl.expected_rules:
+            cell = per_rule[rid]
+            if r["variant"] == "clean":
+                cell["n_clean"] += 1
+                if rid in fired and rid in tpl.known_false_positives:
+                    cell["declared_fp"] += 1
+                elif rid in fired:
+                    cell["fp"] += 1
+            else:
+                cell["n_vio"] += 1
+                if rid in fired:
+                    cell["tp"] += 1
+                elif rid in tpl.known_tier1_gaps:
+                    cell["fn"] += 1
+                    cell["declared_gap"] += 1
+                else:
+                    cell["fn"] += 1
+
+    lines.append("Per-rule (each rule in expected_rules scored independently):")
+    lines.append(f"{'RULE':10} {'SEV':6} {'N_CLEAN':>7} {'N_VIO':>6} "
+                 f"{'TP':>4} {'FP':>4} {'FN':>4}  NOTE")
+    for rule in rules:
+        c = per_rule.get(rule.id)
+        if c is None:
+            lines.append(f"{rule.id:10} {rule.severity:6} {'n/a — no templates':>20}")
+            continue
+        note_bits = []
+        if c["declared_gap"]:
+            note_bits.append(f"{c['declared_gap']} declared gap")
+        if c["declared_fp"]:
+            note_bits.append(f"{c['declared_fp']} declared fp")
+        lines.append(
+            f"{rule.id:10} {rule.severity:6} {c['n_clean']:>7} {c['n_vio']:>6} "
+            f"{c['tp']:>4} {c['fp']:>4} {c['fn']:>4}  {', '.join(note_bits) or '-'}"
+        )
+
+    # Call-level three-class confusion
+    conf: dict[tuple[str, str], int] = defaultdict(int)
+    for r in rows:
+        expected = _expected_verdict_status(_expected_rule_set(r["template"]))
+        conf[(expected, r["verdict"].status)] += 1
+    lines.append("")
+    lines.append("Call-level three-class confusion:")
+    classes = ("PASS", "VIOLATION", "REVIEW")
+    header_label = "expected \\ predicted"
+    lines.append(f"{header_label:>22}" + "".join(f"{c:>12}" for c in classes))
+    for e in classes:
+        row = f"{e:>22}" + "".join(f"{conf.get((e, p), 0):>12}" for p in classes)
+        lines.append(row)
+
+    return "\n".join(lines)
+
+
+def _timing_block(elapsed_s: float, n: int) -> str:
+    lines = ["", "Timing:"]
+    lines.append(f"  elapsed={elapsed_s:.3f}s  calls/s={n / elapsed_s:.1f}  n_calls={n}")
+    return "\n".join(lines)
+
+
+def _bulk_block(elapsed_s: float, n: int) -> str:
+    lines = ["", f"Bulk throughput (--bulk {n}):"]
+    lines.append(f"  elapsed={elapsed_s:.3f}s  calls/s={n / elapsed_s:.1f}")
+    return "\n".join(lines)
+
+
+def _sample_block(rows: list[dict[str, Any]], k: int) -> str:
+    lines = ["", f"Sample verdicts ({k}):"]
+    for r in rows[:k]:
+        v: Verdict = r["verdict"]
+        lines.append(f"  [{r['template'].template_id} / {r['variant']}] "
+                     f"verdict={v.status} findings={len(v.findings)}")
+        if v.findings:
+            f = v.findings[0]
+            ev = f.evidence[0] if f.evidence else None
+            if ev:
+                lines.append(f"    rule={f.rule_id} tier={f.tier} status={f.status} "
+                             f"turn={ev.turn_idx} t={ev.start:.1f}-{ev.end:.1f}")
+                lines.append(f"    text_masked={ev.text_masked[:80]!r}")
+                lines.append(f"    note={ev.note!r}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="sentinel")
+    p.add_argument("--bank", default="golden")
+    p.add_argument("--seeds", type=int, default=20)
+    p.add_argument("--sample", type=int, default=3)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--bulk", type=int, default=5000,
+                   help="throughput block size; 0 disables")
+    args = p.parse_args(argv)
+
+    rules = load_rules(POLICY_PATH)
+    _assert_no_detector_collision(rules)
+    det_params = {r.tier1: r.params for r in rules}
+    det_fns = {name: registry.get(name) for name in registry.names()}
+
+    templates, slots_bank = _load_bank(args.bank)
+    if not templates:
+        print(f"error: bank {args.bank!r} has no templates", file=sys.stderr)
+        return 1
+
+    rows: list[dict[str, Any]] = []
+    n_calls = 0
+    t0 = time.perf_counter()
+    try:
+        for tpl in templates:
+            for variant in ("clean", "violating"):
+                for s in range(args.seeds):
+                    rng = random.Random(args.seed + s)
+                    slots = draw_slots(rng, slots_bank)
+                    turns = tpl.violating_turns if variant == "violating" else tpl.clean_turns
+                    call = build_call(
+                        turns, slots=slots, rng=rng, template=tpl,
+                        call_id=f"{tpl.template_id}_{variant}_{s}",
+                    )
+                    verdict, findings = _run_one(
+                        call.model_dump(mode="json"), det_fns, det_params,
+                    )
+                    rows.append({
+                        "template": tpl, "variant": variant, "seed": s,
+                        "verdict": verdict, "findings": findings,
+                    })
+                    n_calls += 1
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return 1
+    elapsed = time.perf_counter() - t0
+
+    if n_calls == 0:
+        print("error: zero calls processed", file=sys.stderr)
+        return 1
+
+    print(f"=== SENTINEL RUN — bank={args.bank} seeds={args.seeds} sample={args.sample} ===")
+    print(f"n_templates={len(templates)}  n_calls={n_calls}  "
+          f"n_rules_covered={sum(1 for r in rules if any(r.id in t.expected_rules for t in templates))}/{len(rules)}")
+    print()
+    print(_metrics_block(rows, rules))
+    print(_sample_block(rows, args.sample))
+    print(_timing_block(elapsed, n_calls))
+
+    if args.bulk > 0:
+        bulk_rows = 0
+        tb = time.perf_counter()
+        idx = 0
+        try:
+            while bulk_rows < args.bulk:
+                tpl = templates[idx % len(templates)]
+                variant = "clean" if (idx // len(templates)) % 2 == 0 else "violating"
+                rng = random.Random(idx)
+                slots = draw_slots(rng, slots_bank)
+                turns = tpl.violating_turns if variant == "violating" else tpl.clean_turns
+                call = build_call(
+                    turns, slots=slots, rng=rng, template=tpl,
+                    call_id=f"bulk_{idx}",
+                )
+                _run_one(call.model_dump(mode="json"), det_fns, det_params)
+                bulk_rows += 1
+                idx += 1
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            return 1
+        print(_bulk_block(time.perf_counter() - tb, bulk_rows))
+
+    # gap-closed warnings (stale declarations, not failures)
+    for r in rows:
+        if r["variant"] != "violating":
+            continue
+        tpl = r["template"]
+        fired = {f.rule_id for f in r["findings"]}
+        closed = set(tpl.known_tier1_gaps) & fired
+        for rid in sorted(closed):
+            print(f"gap closed: {rid} ({tpl.template_id}) — update known_tier1_gaps",
+                  file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -13,5 +13,6 @@ RUN pip install --no-cache-dir -r requirements.lock
 
 COPY . .
 
-# Replaced in Phase 4 with the real CLI entrypoint.
-CMD ["python", "-c", "print('sentinel: boot ok')"]
+ENV PYTHONPATH=/app/src
+
+CMD ["python", "-m", "sentinel", "--bank", "golden", "--seeds", "20", "--sample", "3", "--seed", "0", "--bulk", "5000"]

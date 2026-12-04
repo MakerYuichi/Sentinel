@@ -601,3 +601,33 @@ of surrounding words.
 pattern (token vs phrase) before writing the gap. A gap is a claim about the
 detector; the contract test verifies the claim. If the detector fires, the
 gap wasn't a gap — it was a misunderstanding.
+
+---
+
+## Entry 0211 — 2026-12-04 — f-string backslash in a `Predicted` header broke collection
+
+**What the AI did:** Wrote `f"{'expected \\ predicted':>22}"` in
+`cli.py:_metrics_block`. Python 3.11 rejects backslashes inside f-string
+*expression* parts — `SyntaxError: f-string expression part cannot include
+a backslash`. Pytest errored during collection, so 23 tests that had
+otherwise been written never ran.
+
+**Why it's wrong:** The escape is fine inside a normal string literal
+(`"expected \\ predicted"`), but PEP 701 (backslash freedom in f-string
+expressions) did not land until Python 3.12. The project is pinned to
+3.11.9, so the expression-part restriction still applies. I wrote 3.12-era
+syntax against a 3.11-pinned project — a version-drift bug, not a logic bug.
+
+**Diagnosis:** The error message is unambiguous once you look at it, but I
+wrote the line in a hurry and it was inside a larger block, so the backslash
+was easy to skim past. `grep -nP 'f"[^"]*\\\\' src/sentinel/cli.py` catches
+the whole class of bug.
+
+**Fix:** Move the header into a normal variable (`header_label =
+"expected \\ predicted"`) and interpolate the variable, which keeps the
+backslash out of the expression part.
+
+**Prevention:** Do not put backslashes inside `{...}` in f-strings under
+3.11. Pre-compute any string that needs an escape. Add a CI lint check:
+`ruff` rule `F541` / an `ast` walk for `JoinedStr` containing a `FormattedValue`
+whose `expression` contains a backslash — or just `ruff format` + review.

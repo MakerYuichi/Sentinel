@@ -85,8 +85,18 @@ case "$cmd" in
     ;;
 
   run)
-    echo "dev.sh run: implemented in Phase 4 (vertical slice end-to-end)" >&2
-    exit 1
+    "$0" build
+    echo "== make run: metrics + throughput, wall-clock gated at 180s =="
+    start=$(date +%s)
+    if ! docker run --rm sentinel:dev; then
+        echo "run: failed" >&2; exit 1
+    fi
+    end=$(date +%s)
+    elapsed=$(( end - start ))
+    if [ "$elapsed" -gt 180 ]; then
+        echo "run: exceeded 180s gate (${elapsed}s)" >&2; exit 1
+    fi
+    echo "OK (${elapsed}s)"
     ;;
 
   bench)
