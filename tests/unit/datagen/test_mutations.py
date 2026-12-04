@@ -22,7 +22,18 @@ from sentinel.datagen.template_types import build_call, draw_slots
 from sentinel.datagen.templates_golden import GOLDEN_SLOTS, GOLDEN_TEMPLATES
 
 
-def _make_call(tpl, variant="violating", seed=0):
+def _make_call(tpl, variant=None, seed=0):
+    """Build a call for a template, picking a default variant if none given.
+
+    If `variant` is None, picks the half the template actually authors (clean
+    for variants='clean', violating for variants='violating', violating for
+    'both' — the more interesting half for mutation tests).
+    """
+    if variant is None:
+        if tpl.variants == "clean":
+            variant = "clean"
+        else:
+            variant = "violating"
     rng = random.Random(seed)
     slots = draw_slots(rng, GOLDEN_SLOTS)
     turns = tpl.violating_turns if variant == "violating" else tpl.clean_turns
@@ -172,9 +183,10 @@ def test_at_least_some_templates_apply_per_family(family):
     row for that family is silently n/a — that's a design gap, not a passing
     test.
     """
+    from sentinel.datagen.template_types import render_variants
     applied_count = 0
     for tpl in GOLDEN_TEMPLATES:
-        for variant in ("clean", "violating"):
+        for variant, _turns in render_variants(tpl):
             original = _make_call(tpl, variant=variant, seed=0)
             _, applied, _ = mutate(
                 original, base_seed=0, template_id=tpl.template_id,

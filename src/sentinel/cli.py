@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from sentinel.datagen.template_types import BankSlots, CallTemplate, build_call, draw_slots
+from sentinel.datagen.template_types import render_variants
 from sentinel.datagen.taxonomy import ViolationType, by_rule_id
 from sentinel.ingest import Accepted, Rejected, ingest
 from sentinel.policy import load_rules
@@ -96,7 +97,17 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
     for r in rows:
         tpl = r["template"]
         fired = {f.rule_id for f in r["findings"]}
-        for rid in tpl.expected_rules:
+        # Which rules does this row score against?
+        #   - variants="both" / "violating": every rule in expected_rules
+        #   - variants="clean": the rule this template is *about*
+        #     (violates_rule), which is the clean behavior it tests. There is
+        #     no expected fire; we score it as TN if the rule didn't fire,
+        #     and as a declared/undeclared FP if it did.
+        if tpl.variants == "clean":
+            rules_to_score = {tpl.violates_rule.value.rule_id}
+        else:
+            rules_to_score = set(tpl.expected_rules)
+        for rid in rules_to_score:
             cell = per_rule[rid]
             if r["variant"] == "clean":
                 cell["n_clean"] += 1
@@ -207,11 +218,10 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.perf_counter()
     try:
         for tpl in templates:
-            for variant in ("clean", "violating"):
+            for variant, turns in render_variants(tpl):
                 for s in range(args.seeds):
                     rng = random.Random(args.seed + s)
                     slots = draw_slots(rng, slots_bank)
-                    turns = tpl.violating_turns if variant == "violating" else tpl.clean_turns
                     call = build_call(
                         turns, slots=slots, rng=rng, template=tpl,
                         call_id=f"{tpl.template_id}_{variant}_{s}",

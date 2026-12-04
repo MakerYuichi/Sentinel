@@ -49,14 +49,15 @@ def test_undeclared_fn_shows_in_table():
 def test_uncovered_rule_shows_na():
     _, out, _ = _capture(["--bank", "golden", "--seeds", "2", "--sample", "0",
                           "--seed", "0", "--bulk", "0"])
-    # P-TIME-01 has no templates yet.
+    # P-LANG-01 has no templates yet (metadata rules 3 of 4 still uncovered
+    # after step 1: P-LANG-01, P-ASR-01, P-LAT-01).
     found_na = False
     for line in out.splitlines():
-        if line.startswith("P-TIME-01"):
+        if line.startswith("P-LANG-01"):
             assert "n/a" in line
             found_na = True
             break
-    assert found_na, "P-TIME-01 should show 'n/a — no templates'"
+    assert found_na, "P-LANG-01 should show 'n/a — no templates'"
 
 
 def test_detector_collision_detected(monkeypatch):

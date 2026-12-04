@@ -1,23 +1,22 @@
-"""End-to-end: ingest -> tier1 -> aggregate on hand-built calls.
-
-This is the first real integration test. It exercises the exact call chain
-the CLI uses, on a controlled sample, and asserts the verdict matches the
-authored ground truth.
-"""
+"""End-to-end: ingest -> tier1 -> aggregate on hand-built calls."""
 
 import random
 
 import pytest
 
-from sentinel.datagen.template_types import build_call, draw_slots
+from sentinel.datagen.template_types import (
+    build_call,
+    draw_slots,
+    render_variants,
+)
 from sentinel.datagen.templates_golden import GOLDEN_SLOTS, GOLDEN_TEMPLATES
 from sentinel.ingest import ingest
 from sentinel.policy import load_rules
 from sentinel.tier1 import registry
 from sentinel.verdict import aggregate
-
-
 from pathlib import Path
+
+
 POLICY_PATH = Path(__file__).resolve().parents[2] / "policy" / "policy.yaml"
 
 
@@ -25,12 +24,15 @@ POLICY_PATH = Path(__file__).resolve().parents[2] / "policy" / "policy.yaml"
 def det():
     rules = load_rules(POLICY_PATH)
     params = {r.tier1: r.params for r in rules}
-    fns = {name: registry.get(name) for name in registry.names()}
+    fns = {n: registry.get(n) for n in registry.names()}
     return fns, params
 
 
 @pytest.mark.parametrize("tpl", GOLDEN_TEMPLATES, ids=lambda t: t.template_id)
 def test_each_template_clean_produces_pass_with_no_undeclared_fp(tpl, det):
+    """Only runs on templates with a clean half."""
+    if tpl.variants == "violating":
+        pytest.skip("variants='violating': no clean half to test")
     fns, params = det
     for s in range(5):
         rng = random.Random(s)
@@ -49,6 +51,9 @@ def test_each_template_clean_produces_pass_with_no_undeclared_fp(tpl, det):
 
 @pytest.mark.parametrize("tpl", GOLDEN_TEMPLATES, ids=lambda t: t.template_id)
 def test_each_template_violating_fires_expected_rule(tpl, det):
+    """Only runs on templates with a violating half."""
+    if tpl.variants == "clean":
+        pytest.skip("variants='clean': no violating half to test")
     fns, params = det
     for s in range(5):
         rng = random.Random(s)

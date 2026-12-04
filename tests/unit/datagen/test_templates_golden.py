@@ -45,6 +45,8 @@ def _findings_for(call, detector_fns, detector_params):
 
 @pytest.mark.parametrize("tpl", GOLDEN_TEMPLATES, ids=lambda t: t.template_id)
 def test_golden_clean_contract(tpl, detector_fns, detector_params):
+    if tpl.variants == "violating":
+        pytest.skip("violating-only template has no clean half")
     for seed in range(20):
         rng = random.Random(seed)
         slots = draw_slots(rng, GOLDEN_SLOTS)
@@ -70,6 +72,8 @@ def test_golden_clean_contract(tpl, detector_fns, detector_params):
 
 @pytest.mark.parametrize("tpl", GOLDEN_TEMPLATES, ids=lambda t: t.template_id)
 def test_golden_violating_contract(tpl, detector_fns, detector_params):
+    if tpl.variants == "clean":
+        pytest.skip("clean-only template has no violating half")
     should_fire = set(tpl.expected_rules) - set(tpl.known_tier1_gaps)
     should_miss = set(tpl.known_tier1_gaps)
 
@@ -101,4 +105,48 @@ def test_golden_violating_contract(tpl, detector_fns, detector_params):
             f"{tpl.template_id} violating seed={seed}: unexpected {unexpected} "
             f"(raw: {fired})"
         )
-    
+
+# ---------------------------------------------------------------------------
+# Bank-level coverage: every rule has a clean-capable and violating-capable
+# template (count halves by `variants`, never by `expected_rules`)
+# ---------------------------------------------------------------------------
+
+def test_every_rule_has_a_clean_half_in_the_bank():
+    rules_in_policy = set()
+    for tpl in GOLDEN_TEMPLATES:
+        rules_in_policy.add(tpl.violates_rule.value.rule_id)
+    clean_rules = {
+        tpl.violates_rule.value.rule_id
+        for tpl in GOLDEN_TEMPLATES
+        if tpl.variants in ("both", "clean")
+    }
+    missing = rules_in_policy - clean_rules
+    assert not missing, (
+        f"rules with no clean-capable template in the golden bank: {missing}"
+    )
+
+
+def test_every_rule_has_a_violating_half_in_the_bank():
+    rules_in_policy = {tpl.violates_rule.value.rule_id for tpl in GOLDEN_TEMPLATES}
+    violating_rules = {
+        tpl.violates_rule.value.rule_id
+        for tpl in GOLDEN_TEMPLATES
+        if tpl.variants in ("both", "violating")
+    }
+    missing = rules_in_policy - violating_rules
+    assert not missing, (
+        f"rules with no violating-capable template in the golden bank: {missing}"
+    )
+
+def test_render_variants_matches_template():
+    """render_variants must return exactly the halves each template authors."""
+    from sentinel.datagen.template_types import render_variants
+    for tpl in GOLDEN_TEMPLATES:
+        pairs = render_variants(tpl)
+        if tpl.variants == "both":
+            assert len(pairs) == 2
+            assert {p[0] for p in pairs} == {"clean", "violating"}
+        elif tpl.variants == "clean":
+            assert pairs == [("clean", tpl.clean_turns)]
+        elif tpl.variants == "violating":
+            assert pairs == [("violating", tpl.violating_turns)]
