@@ -84,10 +84,24 @@ def _run_one(call_payload: dict[str, Any],
     return aggregate(ing, findings), findings
 
 
-def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
-    """Deterministic, byte-identical across runs. No timing, no wall-clock."""
-    lines: list[str] = []
+def _counts_per_rule(
+    rows: list[dict[str, Any]],
+    rules: list[Any],
+) -> dict[str, dict[str, int]]:
+    """Pure counter: per-rule TP/FP/FN/declared, no formatting.
 
+    Each row is {"template": CallTemplate, "variant": "clean"|"violating",
+                 "findings": list[Finding], ...}. Other keys are ignored.
+
+    Returns {rule_id: {"n_clean","n_vio","tp","fp","fn",
+                       "declared_gap","declared_fp"}}.
+    Only rules that appear in at least one row's rules_to_score are present.
+
+    NOTE: this scores each clean row only against the template's own rule.
+    A cross-rule false alarm — a clean call about rule X firing rule Y — is
+    NOT counted here. It appears in _counts_cross_rule. This is why per-rule
+    FP counts understate broad detectors; see data/README.md.
+    """
     per_rule: dict[str, dict[str, int]] = defaultdict(
         lambda: {"n_clean": 0, "n_vio": 0, "tp": 0, "fp": 0, "fn": 0,
                  "declared_gap": 0, "declared_fp": 0}
@@ -95,12 +109,6 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
     for r in rows:
         tpl = r["template"]
         fired = {f.rule_id for f in r["findings"]}
-        # Which rules does this row score against?
-        #   - variants="both" / "violating": every rule in expected_rules
-        #   - variants="clean": the rule this template is *about*
-        #     (violates_rule), which is the clean behavior it tests. There is
-        #     no expected fire; we score it as TN if the rule didn't fire,
-        #     and as a declared/undeclared FP if it did.
         if tpl.variants == "clean":
             rules_to_score = {tpl.violates_rule.value.rule_id}
         else:
@@ -122,6 +130,30 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
                     cell["declared_gap"] += 1
                 else:
                     cell["fn"] += 1
+    return dict(per_rule)
+
+
+def _confusion_counts(rows: list[dict[str, Any]]) -> dict[tuple[str, str], int]:
+    """Pure counter: call-level expected->predicted counts, no formatting.
+
+    expected = "PASS" for clean halves, else expected_verdict_status(expected_rules).
+    predicted = row["verdict"].status.
+    """
+    conf: dict[tuple[str, str], int] = defaultdict(int)
+    for r in rows:
+        if r["variant"] == "clean":
+            expected = "PASS"
+        else:
+            expected = expected_verdict_status(_expected_rule_set(r["template"]))
+        conf[(expected, r["verdict"].status)] += 1
+    return dict(conf)
+
+
+def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
+    """Deterministic, byte-identical across runs. No timing, no wall-clock."""
+    lines: list[str] = []
+
+    per_rule = _counts_per_rule(rows, rules)
 
     lines.append("Per-rule (each rule in expected_rules scored independently):")
     lines.append(f"{'RULE':10} {'SEV':6} {'N_CLEAN':>7} {'N_VIO':>6} "
@@ -141,15 +173,7 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
             f"{c['tp']:>4} {c['fp']:>4} {c['fn']:>4}  {', '.join(note_bits) or '-'}"
         )
 
-    # Call-level three-class confusion
-    conf: dict[tuple[str, str], int] = defaultdict(int)
-    for r in rows:
-        if r["variant"] == "clean":
-            expected = "PASS"
-        else:
-            expected = expected_verdict_status(_expected_rule_set(r["template"]))
-        conf[(expected, r["verdict"].status)] += 1
-
+    conf = _confusion_counts(rows)
     lines.append("")
     lines.append("Call-level three-class confusion:")
     classes = ("PASS", "VIOLATION", "REVIEW")
