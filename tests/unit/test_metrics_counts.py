@@ -22,6 +22,7 @@ from sentinel.datagen.template_types import CallTemplate, build_call, draw_slots
 from sentinel.findings import Evidence, Finding
 from sentinel.ingest import ingest
 from sentinel.verdict import aggregate, status_from_statuses
+from sentinel.policy import load_rules
 
 
 POLICY_PATH = __import__("pathlib").Path(__file__).resolve().parents[2] / "policy" / "policy.yaml"
@@ -171,6 +172,7 @@ def test_confusion_counts_hand_computed():
 # T4 — taxonomy vs. detector pin (every non-gap golden violating template)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize("rule", load_rules(POLICY_PATH), ids=lambda r: r.id)
 def test_detector_emits_match_taxonomy(rule, detector_fns, detector_params):
     from sentinel.datagen.templates_golden import GOLDEN_SLOTS, GOLDEN_TEMPLATES
 
@@ -220,6 +222,3 @@ def test_aggregate_matches_status_from_statuses(statuses):
     verdict = aggregate(ing, findings)
     assert verdict.status == status_from_statuses(set(statuses))
 
-
-# Imported late to keep the top of the file focused on the metric functions.
-from sentinel.policy import load_rules  # noqa: E402
