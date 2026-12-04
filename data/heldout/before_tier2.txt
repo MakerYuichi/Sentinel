@@ -42,3 +42,26 @@ Timing:
 Bulk throughput (--bulk 5000):
   elapsed=1.154s  calls/s=4334.0
 8aa799bc880dc3d32e91437969f3ccd11fbf5a59
+
+## Cross-rule fires (measured 2026-12-05, after the cross-rule block landed)
+
+  P-ID-01: 240 on clean calls, 260 on violating calls
+  P-ID-02: 260 on clean calls, 160 on violating calls
+
+These are the skeleton-wide false alarms documented in AI_LOG 033. Every
+heldout template that uses heldout_clean_skeleton() as its clean half
+triggers P-ID-01 (the recording-notice gap) and P-ID-02 (the verification-
+exchange gap). Violating halves trigger the same because the skeleton's
+opening is reused.
+
+The per-rule FP column in the same run shows P-ID-01 FP=40 and P-ID-02
+FP=20 — those count only clean calls *about* P-ID-01 / P-ID-02 respectively,
+i.e. held_id01_a's clean half and held_id02_a's clean half. The cross-rule
+block counts every clean call (from any template) whose skeleton triggers
+the rule. Both are correct; they measure "wrong about its own target" vs
+"fired at all."
+
+Tier 2's target: recognise "a transcript of this call is kept" as a
+recording notice, and "verify the year you were born" / "1990" as a
+verification exchange. If Tier 2 misses them, Tier 1 widening is the
+fallback (with a golden regression test).
