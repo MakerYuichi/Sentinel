@@ -22,8 +22,8 @@ Docker only — no host Python, no virtualenv.
 ## Status
 
 - [x] Phase 0: setup
-- [ ] Phase 1: policy + schema
-- [ ] Phase 2: Tier 1 deterministic engine
+- [x] Phase 1: policy + schema
+- [x] Phase 2: Tier 1 deterministic engine
 - [ ] Phase 3: data + eval harness
 - [ ] Phase 4: vertical slice + gate
 - [ ] Phase 5: Tier 2 semantic detector
@@ -33,3 +33,48 @@ Docker only — no host Python, no virtualenv.
 - [ ] Phase 9: interface (optional)
 - [ ] Phase 10: write-up + defense prep
 - [ ] Phase 11: freeze + submit
+
+## Mutations and the ablation
+
+`make bench` runs `bench/ablation.py`, which measures Tier 1 recall and
+precision on mutated golden calls across four mutation families:
+`paraphrase`, `asr_error`, `disfluency`, `low_confidence`.
+
+- `asr_error`, `paraphrase`, `disfluency` preserve ground truth by
+  **authorship, not by test**. The paraphrase table is hand-curated for
+  meaning; there is no way to prove semantic equivalence offline. Only human
+  review of the table can validate it. See `data/README.md`.
+- `low_confidence` is a **label-changing** family: it lowers ASR confidence on
+  selected turns, which triggers P-ASR-01 and forces the expected verdict to
+  REVIEW. It is scored separately and does not appear in the "recall on
+  clean violations" denominator.
+- Speaker-swap (simulated diarization failure) is deferred to Phase 6 chaos
+  testing. Hinglish is held out of golden and dev; it appears only in the
+  heldout bank, so its measured effect is out-of-sample.
+
+Do not read a per-family recall figure without the `n_templates` and
+`n_applied` columns next to it. Mutations multiply calls, not distinct
+scenarios.
+
+### Reading the ablation table honestly
+
+- **`n_applied` is the effective sample size, not `n_calls`.** The recall
+  column is `TP / (TP + FN)` on the *applied* population. `paraphrase` applied
+  to 170/440 calls (substitution keys only present in some templates); its
+  recall is a 170-call number. Do not read `recall=0.800` as "recall on 440
+  calls."
+- **`disfluency` is a negative control.** Tier 1 uses substring matching;
+  `"Uh, " + text` preserves every substring. Disfluency recall == base recall
+  is expected, not evidence the mutation engine is broken. It says Tier 1 is
+  prefix-robust.
+- **`asr_error` improves recall slightly over base.** Under this specific
+  substitution table, some violating templates become matchable that weren't
+  before. This is an observed property of *this table*, not a general
+  property of ASR noise. Precision drops from 0.909 to 0.636 — the homophone
+  substitutions introduce false positives on clean calls. This is what
+  Tier 2 exists to fix.
+- **`low_confidence` is the label-changing family.** It lowers ASR confidence,
+  which fires P-ASR-01 (`status=uncertain`). Under `aggregate()`'s
+  VIOLATION > REVIEW > PASS precedence, a violating call stays VIOLATION and
+  a clean call becomes REVIEW. The expected status is derived from that
+  precedence rule, not set to `REVIEW` unconditionally. See AI_LOG 027.

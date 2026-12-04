@@ -100,8 +100,8 @@ case "$cmd" in
     ;;
 
   bench)
-    echo "dev.sh bench: implemented in Phase 6 (burst benchmark)" >&2
-    exit 1
+    "$0" build
+    docker run --rm sentinel:dev python bench/ablation.py --seeds 10 --seed 0
     ;;
 
   clean)

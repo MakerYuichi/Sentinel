@@ -28,3 +28,6 @@ lint:
 
 clean:
 	./dev.sh clean
+
+bench:
+	./dev.sh bench
