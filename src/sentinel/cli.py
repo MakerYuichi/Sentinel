@@ -30,7 +30,7 @@ from typing import Any
 
 from sentinel.datagen.template_types import BankSlots, CallTemplate, build_call, draw_slots
 from sentinel.datagen.template_types import render_variants
-from sentinel.datagen.taxonomy import ViolationType, by_rule_id
+from sentinel.datagen.taxonomy import ViolationType, by_rule_id, expected_verdict_status
 from sentinel.ingest import Accepted, Rejected, ingest
 from sentinel.policy import load_rules
 from sentinel.tier1 import registry
@@ -44,8 +44,11 @@ def _load_bank(bank: str) -> tuple[tuple[CallTemplate, ...], BankSlots]:
     if bank == "golden":
         from sentinel.datagen.templates_golden import GOLDEN_SLOTS, GOLDEN_TEMPLATES
         return GOLDEN_TEMPLATES, GOLDEN_SLOTS
-    # heldout / dev land in Phase 3.2d / 3.2e.
-    raise SystemExit(f"unknown bank {bank!r} (available: golden)")
+    if bank == "heldout":
+        from sentinel.datagen.templates_heldout import HELDOUT_SLOTS, HELDOUT_TEMPLATES
+        return HELDOUT_TEMPLATES, HELDOUT_SLOTS
+    # dev / handwritten / retrieval land in Phase 3.2e / 3.2f.
+    raise SystemExit(f"unknown bank {bank!r} (available: golden, heldout)")
 
 
 def _assert_no_detector_collision(rules: list[Any]) -> None:
@@ -64,14 +67,9 @@ def _expected_rule_set(tpl: CallTemplate) -> set[str]:
     return set(tpl.expected_rules)
 
 
-def _expected_verdict_status(expected_rules: set[str]) -> str:
-    """Match aggregate()'s precedence exactly: violation > uncertain > pass."""
-    statuses = {by_rule_id(rid).emits_status for rid in expected_rules}
-    if "violation" in statuses:
-        return "VIOLATION"
-    if "uncertain" in statuses:
-        return "REVIEW"
-    return "PASS"
+# _expected_verdict_status is gone — the canonical implementation lives in
+# sentinel.datagen.taxonomy.expected_verdict_status, which derives from
+# sentinel.verdict.status_from_statuses. See AI_LOG 026/027.
 
 
 def _run_one(call_payload: dict[str, Any],
@@ -149,7 +147,7 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
         if r["variant"] == "clean":
             expected = "PASS"
         else:
-            expected = _expected_verdict_status(_expected_rule_set(r["template"]))
+            expected = expected_verdict_status(_expected_rule_set(r["template"]))
         conf[(expected, r["verdict"].status)] += 1
 
     lines.append("")

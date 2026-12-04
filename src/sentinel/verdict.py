@@ -24,6 +24,20 @@ from sentinel.ingest import Accepted, IngestResult, Rejected
 VerdictStatus = Literal["PASS", "VIOLATION", "REVIEW"]
 
 
+def status_from_statuses(statuses: set[str]) -> VerdictStatus:
+    """Canonical precedence: violation > uncertain > pass.
+
+    The single implementation of the aggregator's precedence rule. aggregate()
+    here, and datagen.taxonomy.expected_verdict_status, both derive from this
+    function. Adding a third copy anywhere is a bug.
+    """
+    if "violation" in statuses:
+        return "VIOLATION"
+    if "uncertain" in statuses:
+        return "REVIEW"
+    return "PASS"
+
+
 @dataclass(frozen=True)
 class Verdict:
     call_id: str | None
@@ -43,6 +57,7 @@ class Verdict:
 def _sort_key(f: Finding) -> tuple[str, int, str]:
     first_idx = f.evidence[0].turn_idx if f.evidence else -1
     return (f.rule_id, first_idx, f.tier)
+
 
 
 def aggregate(ingest_result: IngestResult, tier1_findings: list[Finding] | tuple[Finding, ...]) -> Verdict:
@@ -68,10 +83,9 @@ def aggregate(ingest_result: IngestResult, tier1_findings: list[Finding] | tuple
 
     # Accepted path
     findings = tuple(sorted(tier1_findings, key=_sort_key))
-    has_violation = any(f.status == "violation" for f in findings)
-    has_uncertain = any(f.status == "uncertain" for f in findings)
+    status = status_from_statuses({f.status for f in findings})
 
-    if has_violation:
+    if status == "VIOLATION":
         # Phase 2: any violation is a VIOLATION. Phase 7 adds the judge-can't-clear
         # invariant (Tier 3 must not be able to flip this to PASS).
         rules = sorted({f.rule_id for f in findings if f.status == "violation"})
@@ -82,7 +96,7 @@ def aggregate(ingest_result: IngestResult, tier1_findings: list[Finding] | tuple
             reason="violations: " + ", ".join(rules),
         )
 
-    if has_uncertain:
+    if status == "REVIEW":
         # Fail closed: uncertain without an explicit violation still goes to REVIEW.
         rules = sorted({f.rule_id for f in findings if f.status == "uncertain"})
         return Verdict(

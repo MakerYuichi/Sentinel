@@ -19,6 +19,7 @@ from pathlib import Path
 
 from sentinel.datagen.template_types import build_call, draw_slots
 from sentinel.datagen.templates_golden import GOLDEN_SLOTS, GOLDEN_TEMPLATES
+from sentinel.datagen.taxonomy import expected_verdict_status
 from sentinel.datagen.taxonomy import by_rule_id
 from sentinel.datagen.mutations import (
     LABEL_CHANGING_FAMILIES,
@@ -34,13 +35,8 @@ from sentinel.verdict import aggregate
 POLICY_PATH = Path(__file__).resolve().parents[1] / "policy" / "policy.yaml"
 
 
-def _expected_status_for(rules: set[str]) -> str:
-    statuses = {by_rule_id(rid).emits_status for rid in rules}
-    if "violation" in statuses:
-        return "VIOLATION"
-    if "uncertain" in statuses:
-        return "REVIEW"
-    return "PASS"
+# _expected_status_for is gone — canonical implementation is
+# sentinel.datagen.taxonomy.expected_verdict_status. See AI_LOG 026/027.
 
 
 def _audit_tier1(call, det_fns, det_params):
@@ -82,7 +78,7 @@ def run_ablation(
                 # Baseline (no mutations) — the "Tier 1 on golden" row
                 base_expected = (
                     "PASS" if variant == "clean"
-                    else _expected_status_for(set(tpl.expected_rules))
+                    else expected_verdict_status(set(tpl.expected_rules))
                 )
                 verdict, _ = _audit_tier1(call, det_fns, det_params)
                 _record(metrics["golden"], "tier1", base_expected, verdict.status,

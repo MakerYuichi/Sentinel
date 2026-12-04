@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from sentinel.verdict import status_from_statuses
 
 
 @dataclass(frozen=True)
@@ -73,3 +74,14 @@ def by_rule_id(rule_id: str) -> RuleMeta:
 
 
 ALL_RULE_IDS: tuple[str, ...] = tuple(v.value.rule_id for v in ViolationType)
+
+
+def expected_verdict_status(rule_ids: set[str]) -> str:
+    """Map a set of rule IDs to their expected verdict.
+
+    Uses each rule's authored emits_status and the canonical precedence in
+    verdict.status_from_statuses — the same function aggregate() uses. This
+    is the *only* public entry point for expected-verdict computation; cli
+    and bench/ablation import it, they don't reimplement it.
+    """
+    return status_from_statuses({by_rule_id(rid).emits_status for rid in rule_ids})
