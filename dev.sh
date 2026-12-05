@@ -82,8 +82,9 @@ case "$cmd" in
       "$BASE_IMAGE" \
       sh -c "pip install --quiet --no-cache-dir --target=/tmp/pip-tools \
                'pip==${SENTINEL_PIP_VERSION}' 'pip-tools==${PIP_TOOLS_VERSION}' && \
-             python -m piptools compile --generate-hashes \
+             python -m piptools compile --generate-hashes -v \
                --cache-dir /pip-cache \
+               --pip-args='--retries 10 --timeout 300' \
                --output-file=requirements.lock requirements.in"
     ;;
 
