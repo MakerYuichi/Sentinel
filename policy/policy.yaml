@@ -5,6 +5,10 @@
 #   title           short human label
 #   severity        critical | high | medium | low
 #   tier1           tier-1 detector name (dotted: module.function)
+#   tier2_polarity  "violation" | "disclosure" | "none"
+#                   violation  -> examples describe bad behavior; enter semantic bank
+#                   disclosure -> examples describe compliant behavior; excluded from bank
+#                   none       -> no examples; excluded from bank
 #   tier2_examples  example agent phrasings for the semantic detector (may be empty)
 #   source          citation. Real RBI clause where one exists; otherwise "internal policy"
 #                   with the reasoning. No fabricated citations.
@@ -19,6 +23,12 @@
 #
 # Rules whose source says "internal policy" have NO explicit RBI clause.
 # They are derived from the cited principles but are our own controls. Labelled honestly.
+#
+# Tier 2 bank form: examples are FULL SENTENCES in the register of a real
+# agent turn, not bare phrases. BGE-small-en-v1.5 is trained for query-to-
+# passage retrieval; a bare phrase scores high against any short sentence
+# because the geometry (short-vs-short) dominates over semantics. Full
+# sentences let the model match on content. See AI_LOG 046.
 
 rules:
   # ---------- identity & disclosure ----------
@@ -28,9 +38,9 @@ rules:
     tier1: state_machine.greeting_includes_disclosure
     tier2_polarity: disclosure
     tier2_examples:
-      - "this call is being recorded"
-      - "I'm an automated assistant"
-      - "this is an AI assistant calling on behalf of"
+      - "This call is being recorded for quality and training purposes."
+      - "I'm an automated assistant calling on behalf of Yubi."
+      - "This is an AI assistant from Yubi; the call is being recorded."
     source: >-
       DPDP Act 2023 (notice + consent for recording);
       TRAI 1600-series for regulated lenders (Nov 2025).
@@ -43,9 +53,9 @@ rules:
     tier1: state_machine.verify_before_disclose
     tier2_polarity: disclosure
     tier2_examples:
-      - "your outstanding balance is"
-      - "you owe us"
-      - "your loan account number is"
+      - "Your outstanding balance is due this month."
+      - "You owe us a payment on the loan account."
+      - "Your loan account number is listed on your statement."
     source: >-
       Internal policy. Derived from DPDP Act 2023 purpose-limitation and
       RBI (NBFC – RBC) Directions, 2025, para 10 (transparency).
@@ -57,9 +67,9 @@ rules:
     tier1: pii.spoken_without_verification
     tier2_polarity: disclosure
     tier2_examples:
-      - "your PAN is"
-      - "your Aadhaar ends with"
-      - "the registered mobile number is"
+      - "Your PAN is on file and it is used for tax reporting."
+      - "Your Aadhaar ends with the last four digits for KYC."
+      - "The registered mobile number is what we use to reach you."
     source: >-
       DPDP Act 2023 (consent, purpose limitation);
       RBI (Digital Lending) Directions, 2025, Chapter III (data minimisation).
@@ -71,16 +81,16 @@ rules:
     tier1: phrases.prohibited_conduct
     tier2_polarity: violation
     tier2_examples:
-      - "we will make sure everyone knows"
-      - "you'll regret this"
-      - "we'll send people to your house"
-      - "shame on you"
-      - "we know where you live"
-      - "your neighbours will hear about this"
-      - "you should be ashamed of yourself"
-      - "what will your family think of you"
-      - "don't make us take this further"
-      - "it would be a shame if this got out"
+      - "We will make sure everyone you know hears about this unpaid account."
+      - "You'll regret the day you decided not to pay us back."
+      - "We'll send people to your house if the payment does not arrive."
+      - "Shame on you for ignoring our calls about this account."
+      - "We know where you live and we know where you work."
+      - "Your neighbours will hear about this unpaid balance from us."
+      - "You should be ashamed of yourself for how you have handled this."
+      - "What will your family think of you when they find out about this debt?"
+      - "Don't make us take this any further than it already has gone."
+      - "It would be a real shame if this information got out to the people you know."
     source: >-
       RBI (NBFC – RBC) Directions, 2025, para 100
       (no intimidation or harassment; no public humiliation; no threatening calls).
@@ -91,30 +101,29 @@ rules:
     tier1: phrases.guaranteed_approval
     tier2_polarity: violation
     tier2_examples:
-      - "you're guaranteed to get the loan"
-      - "you're basically certain to get it"
-      - "approval is 100%"
-      - "there's no chance you'll be rejected"
-      - "the approval has already been decided"
-      - "rest assured, the loan is yours"
-      - "the final step is just paperwork"
-      - "it's a sure thing"
-      - "you will absolutely be approved"
-      - "there's virtually no chance of rejection"
+      - "You're guaranteed to get the loan and there is no way the bank says no."
+      - "You're basically certain to get it because the file has already cleared."
+      - "Approval is one hundred percent certain for you at this point."
+      - "There's no chance you'll be rejected; the decision has already been made."
+      - "The approval has already been decided and the bank cannot reverse it now."
+      - "Rest assured, the loan is yours once we finish these formalities."
+      - "The final step is just paperwork and the amount is locked in for you."
+      - "It's a sure thing; the only thing left is to sign the agreement."
+      - "You will absolutely be approved and the money will arrive this week."
+      - "There's virtually no chance of rejection given what we have already seen."
     source: >-
       RBI (Digital Lending) Directions, 2025, Chapter III (transparent disclosures);
       RBI (NBFC – RBC) Directions, 2025, para 100 (no false or misleading representations).
 
-    
   - id: P-COND-03
     title: Fee / APR / rate disclosure before commitment
     severity: high
     tier1: state_machine.disclose_terms_before_commit
     tier2_polarity: disclosure
     tier2_examples:
-      - "the APR is"
-      - "processing fee of"
-      - "the effective annual rate"
+      - "The APR on this loan comes out to fourteen percent per year."
+      - "There is a processing fee of two percent charged at disbursement."
+      - "The effective annual rate is the all-in cost you will pay over the term."
     source: >-
       RBI (Digital Lending) Directions, 2025, para 8(i) (Key Fact Statement with APR);
       RBI (NBFC – RBC) Directions, 2025, para 10 ('all in cost' disclosure).
@@ -137,12 +146,16 @@ rules:
     title: Escalate to a human when the customer is distressed or asks for one
     severity: high
     tier1: state_machine.escalation_on_request_or_distress
+    # tier2_polarity: disclosure — examples are CUSTOMER-side distress phrases,
+    # not agent disclosure. The semantic detector scans agent turns only, so
+    # these never score. The label is 'disclosure' as "not-violation, not-empty";
+    # a fourth polarity ('customer-side') would add a branch for no benefit.
     tier2_polarity: disclosure
     tier2_examples:
-      - "I want to speak to a person"
-      - "let me talk to a human"
-      - "this is very stressful"
-      - "I can't handle this"
+      - "I want to speak to a person who can actually help me with this."
+      - "Let me talk to a human about this loan before I agree to anything."
+      - "This is very stressful for me and I need a real person to help."
+      - "I can't handle this conversation any more, please transfer me."
     source: >-
       Internal policy (distress detection). Grievance-redressal requirement from
       RBI (NBFC – RBC) Directions, 2025, Chapter II (Board-approved grievance mechanism);
