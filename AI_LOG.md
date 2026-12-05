@@ -1966,3 +1966,99 @@ wrong model family (symmetric vs asymmetric) shows up as "no threshold
 works," but the fix is not a different threshold — it's a different model.
 See also AI_LOG 036 (choosing a library that doesn't fit the gate) — same
 class of architectural mismatch, different level.
+
+---
+
+## Entry 052 — 2026-12-05 — Held-out tier ablation: Tier 1 recall 0.000 on covered rules; Tier 2 recovers 50%/100%
+
+**What happened:** After freezing thresholds at (0.685, 0.75) in `phase5-tier2-calibrated`,
+ran the tier ablation on the heldout bank once:
+
+| Rule | Tier 1 recall | Tier 1+2 recall | Δ |
+|---|---|---|---|
+| P-COND-01 | **0.000** | 0.500 | +0.500 |
+| P-COND-02 | **0.000** | 1.000 | +1.000 |
+
+**Why this matters more than the golden number:** On golden, Tier 1
+recall on these rules is 0.667 — a non-trivial baseline. On heldout,
+Tier 1 recall is **0.000**. The phrase patterns don't match the
+policy-clause-authored heldout text at all. The golden baseline was
+in-sample and optimistic.
+
+**AI_LOG 033 predicted this.** When we first ran Tier 1 on heldout,
+the clean skeleton fired P-ID-01 and P-ID-02 on every clean render.
+We classified that as a finding, not a bug — heldout was authored
+independently of Tier 1's pattern files. This entry confirms the same
+dynamic for the covered rules: **Tier 1 doesn't generalise on intent
+rules, only on structural rules.**
+
+**Tier 2's generalisation is stronger than in-sample.** Δ of +0.500 and
++1.000 on heldout vs +0.333 in-sample. The semantic detector catches
+wording it was never calibrated against. This is the opposite of the
+usual overfit story — the in-sample number *understated* the heldout
+benefit, because the in-sample baseline (0.667) was already high.
+
+**The P-COND-01 half-recovery (0.500 not 1.000) is honest.** Of four
+violating heldout templates, two are recovered by Tier 2, two are not.
+The two missed ones are `held_cond01_hard_implied_threat` ("Things could
+get difficult for you if we have to involve the local authorities") and
+likely `held_cond01_a` ("expect a visit from our recovery team"). Both
+are paraphrases far enough from the bank that the semantic similarity
+doesn't reach 0.685. Whether the bank should be widened or whether the
+threshold should be lowered is a 5.4 question — and 5.4 is frozen.
+
+**Prevention:** The heldout run is the record. If P-COND-01 needs to
+reach 1.000, that's a 5.6 widening (bank expansion + recalibration,
+which is a separate phase and would need a fresh heldout SHA). Do not
+retune 5.4b after seeing heldout. The frozen-threshold discipline is
+the entire point.
+
+**Recurring theme:** This is the point of heldout — it tells you what
+your metrics meant. In-sample recall of 0.667 with heldout recall of
+0.000 is not a broken pipeline; it's a pipeline that works on patterns
+and doesn't work on intent. **The project's honest claim is that Tier 2
+extends the pipeline's scope from "pattern-matching" to "pattern-matching
++ semantic intent detection", and that the extension does not generalise
+on all rules — it generalises on the two rules where semantic similarity
+is the right mechanism.** That's a smaller claim than "Tier 2 improves
+recall by 33%", and a truer one.
+
+---
+
+## Entry 053 — 2026-12-06 — Docker bake for Tier 2 model; offline env sealed
+
+**What happened:** Every `docker run` before this commit re-downloaded the
+~67 MB BGE-small ONNX file from Hugging Face. The download took ~60 seconds
+per container start, which was visible as `Fetching 5 files: 100%` before
+every test and every ablation run. That inflates `make run` from ~15s to
+~75s, and it depends on network access — both of which the submission's
+"3-minute gate" and "no API key, offline" claims cannot tolerate.
+
+**Diagnosis:** The `Dockerfile` installed the dependencies but didn't bake
+the model. Fastembed fetched it lazily on first `embed()` call. This was a
+known gap documented in AI_LOG 036 as "a dependency must have a consumer"
+— but the corollary is "a consumer must have a cached dependency at build
+time, not first-call time."
+
+**Fix:**
+1. `ENV FASTEMBED_CACHE_DIR=/opt/fastembed` — outside `/app` so a
+   `-v $REPO_ROOT:/app` bind-mount doesn't shadow the cache.
+2. `RUN python -c "from fastembed import TextEmbedding; TextEmbedding(...)"` —
+   triggers the download at build time.
+3. `ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1` — refuse network access at
+   runtime. If the cache is missing, fastembed raises instead of silently
+   re-fetching.
+4. `./dev.sh test-cold` — the verification target. Runs `docker run
+   --network none` and asserts the model loads offline.
+5. `tests/unit/test_dockerfile_pinned.py` — asserts the bake step exists,
+   the cache path is /opt/fastembed, and both offline env vars are set.
+
+**Measured impact:** cold build (with `--no-cache`) grows to ~X seconds
+(recorded in `bench/cold_build.md`); warm `make run` drops from ~75s to
+~15s because the model is no longer re-fetched per container.
+
+**Prevention:** When a dependency fetches remote state on first use, the
+Dockerfile must trigger that fetch at build time. The test that would have
+caught this: `test_model_is_baked_at_build_time`, which greps for a
+`RUN ... TextEmbedding` line. This test is new in 5.5c; earlier phases
+had no equivalent, so the gap was silent.

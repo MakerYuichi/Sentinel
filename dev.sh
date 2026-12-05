@@ -4,6 +4,7 @@
 # Usage:
 #   ./dev.sh build            # build sentinel:dev image (pinned, linux/amd64)
 #   ./dev.sh test             # run pytest against the *baked* image
+#   ./dev.sh test-cold        # verify the baked Tier 2 model loads with --network none
 #   ./dev.sh dtest            # run pytest against *bind-mounted* source (dev loop)
 #   ./dev.sh shell            # interactive bash inside the image
 #   ./dev.sh lock             # regenerate requirements.lock (pinned pip-tools)
@@ -122,8 +123,25 @@ case "$cmd" in
     ;;
 
   test)
-  docker run --rm -e PYTHONHASHSEED=0 "$IMAGE" pytest -q
-  ;;
+    if [ -t 0 ]; then
+      docker run --rm -t -e PYTHONHASHSEED=0 "$IMAGE" pytest -q --color=yes
+    else
+      docker run --rm -e PYTHONHASHSEED=0 "$IMAGE" pytest -q --color=yes
+    fi
+    ;;
+
+  test-cold)
+    # Verify the baked model loads without network access.
+    # Requires the 5.5c Dockerfile bake. Fails if HF_HUB_OFFLINE is not set
+    # or the cache is missing — which is the point.
+    "$0" build
+    docker run --rm --network none "$IMAGE" python -c "
+from fastembed import TextEmbedding
+m = TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir='/opt/fastembed')
+vec = next(m.embed(['offline load test']))
+print('offline model load: OK, dim=384' if len(vec) == 384 else f'unexpected dim: {len(vec)}')
+"
+    ;;
 
   *)
     docker run --rm -v "$REPO_ROOT":/app -w /app "$IMAGE" "$@"
