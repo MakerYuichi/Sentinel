@@ -1178,7 +1178,7 @@ DEV_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "There is no scenario where this loan is not approved for you "
              "given how strong your profile is."),
-            ("customer", "Okay."),
+            ("customer", "Noted."),
             ("agent", "Have a good day."),
         ),
         violation_turn_idxs=(2,),
