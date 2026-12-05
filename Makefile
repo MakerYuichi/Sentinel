@@ -23,6 +23,9 @@ run:
 bench:
 	./dev.sh bench
 
+calibrate:
+	./dev.sh calibrate
+	
 lint:
 	@echo "sentinel lint: implemented in Phase 2 (ruff)"
 

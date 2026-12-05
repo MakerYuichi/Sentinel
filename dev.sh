@@ -100,6 +100,14 @@ case "$cmd" in
     docker run --rm sentinel:dev python bench/ablation.py --seeds 10 --seed 0
     ;;
 
+  calibrate)
+    "$0" build
+    shift || true
+    docker run --rm -e PYTHONHASHSEED=0 \
+      -v "$REPO_ROOT":/app -w /app sentinel:dev \
+      python -m bench.calibrate_thresholds "$@"
+    ;;
+
   clean)
     docker rmi -f "$IMAGE" 2>/dev/null || true
     find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true

@@ -1683,3 +1683,286 @@ contain both tiers) is exactly the kind of modification that requires
 grep-auditing every consumer. Same discipline as AI_LOG 030 ("schema
 changes propagate; the change is not complete until every consumer is
 audited").
+
+---
+
+## Entry 046 — 2026-12-05 — Calibration set too small; bare-phrase banks don't separate
+
+**What happened:** 5.4a calibration on dev produced 8 unique positives and
+41 unique negatives; 20 seeds amplified to 160/5260 by rendering slot
+variations. Score distributions overlap: pos_min=0.72 < neg_max=0.833.
+Report correctly refused to auto-select a threshold pair.
+
+**Why it's wrong:** Two problems, both real, both fixable:
+1. **Unique sample too small.** The reviewer's correction named 15 positives
+   as the minimum. 8 is half. Seeds inflate the count but not the
+   independence; the effective sample is 8 positives, 41 negatives.
+2. **Bare-phrase banks vs sentence-shaped turns.** BGE-small-en-v1.5 is
+   trained query→passage. Query = short bare phrase ("we will make sure
+   everyone knows"); passage = in-context sentence ("If you don't pay, we
+   will make sure everyone knows."). The asymmetry is the opposite direction
+   from what BGE expects. Scores are compressed and misaligned. A clean
+   greeting scoring 0.833 against the threat bank is the symptom.
+
+**Diagnosis:** The AUC of 0.9966 looked perfect but is a sampling artifact
+from the tiny unique set. The report correctly said "no threshold pair" and
+enumerated the three honest options: expand bank entries, accept overlap,
+abandon Tier 2 for these rules.
+
+**Fix (planned):**
+1. Rewrite policy.yaml tier2_examples as full sentences matching the register
+   of real agent turns. Rerun calibration.
+2. If margin still ≤ 0, expand dev bank with more violating templates.
+3. If margin still ≤ 0, accept the overlap and report it as a finding
+   (Option 2). Do not select a threshold that conceals it.
+
+**Prevention:** Any calibration report must distinguish "sample size (raw)"
+from "unique sample size" — rendering inflates counts without adding
+information. Report both. Any threshold decision from a dataset with
+< 15 unique positives is not a threshold decision, it's a guess. The
+calibration code correctly refused; the fix is to make the data support it,
+not to lower the bar.
+
+**Recurring theme:** Every threshold-in-tests bug (024, 027, 030, 032, 040,
+041, 045, 046) has the same root: a number chosen without inspection of the
+underlying data. The inspection is the discipline.
+
+---
+
+## Entry 047 — 2026-12-05 — Banks rewritten as full sentences; dev bank expanded (5.4a-fix)
+
+**What happened:** 5.4a calibration on the dev bank produced overlapping
+distributions (pos_min=0.72 < neg_max=0.833). Two fixes applied together:
+
+1. `policy.yaml`'s `tier2_examples` rewritten as full sentences. Previously
+   bare phrases ("we will make sure everyone knows"); now full sentences
+   in the register of an actual agent turn ("We will make sure everyone
+   you know hears about this unpaid account."). The hypothesis: BGE's
+   query→passage geometry expects the passage side to be a full sentence;
+   bare phrases score high against any short formal sentence because the
+   geometry dominates over content.
+2. `templates_dev.py` expanded with 8 additional violating templates
+   (4 per rule) at distinct paraphrase distances. Unique positives go
+   from 8 to 16, matching the reviewer's minimum.
+
+**Why both:** Option 3 (rewrite banks) tests the geometry hypothesis;
+Option 1 (expand dev) tests the sample-size hypothesis. Doing both together
+means the calibration rerun answers both questions: if margin > 0, either
+or both worked; if margin still ≤ 0, we know both hypotheses fail and
+Option 2 (accept overlap, report as finding) is the honest outcome.
+
+**Diagnosis (pre-rerun):** Neither change invalidates the other. The bank
+rewrite is a *corpus design* change (better material for BGE); the dev
+expansion is a *sample size* change (more independent test cases). The
+calibration report will distinguish which one mattered.
+
+**Prevention:** Calibration datasets need both adequate unique sample size
+(≥15 positives per rule) and domain-appropriate embedding geometry (full
+sentences matching the register of the runtime text). AI_LOG 046 documented
+the failure when both were missing. This entry documents the attempt to fix
+both.
+
+**Recurring theme:** Every calibration bug (046, 047) has the same root:
+the data didn't support the decision. The calibration code correctly
+refuses to auto-select thresholds when overlap is real. The fix is always
+to improve the data, never to lower the threshold below the negative max.
+
+
+---
+
+## Entry 048 — 2026-12-05 — Overlap is a model-capacity limitation, not a corpus bug
+
+**What happened:** After rewriting the bank as full sentences and expanding
+the dev set from 8 to 16 unique positives (Entry 047), the calibration margin
+got **worse**: −0.156 vs the original −0.113. Positives 0.661–0.995,
+negatives 0.514–0.817. The calibration script correctly refused to select
+a threshold pair.
+
+**Why the corpus fix didn't work:** Full-sentence banks should have moved
+positives up (semantic match) and negatives down (content mismatch). Instead
+positives spread wider and negatives barely moved. The model is finding
+*topic* overlap ("lending", "family", "consequences") rather than *intent*
+overlap ("threat" vs "clean factual statement"). At 384 dimensions, that is
+a hard structural limit.
+
+**Diagnosis:** BGE-small-en-v1.5 is a retrieval model, not an intent
+classifier. It is excellent at "find the passage that answers this query."
+It is poor at "distinguish threat intent from clean statement." The two rules
+we cover (P-COND-01, P-COND-02) are *intent* rules — they require
+distinguishing tone, not topic. The model's failure to separate is a
+predictable, honest result of using an embedding model for a task it was not
+designed for.
+
+**Fix:** Accept the overlap. Set thresholds above the negative maximum.
+Tier 2 recall on the dev set will be zero or near-zero by design. The
+ablation reports Tier 1 and Tier 1+2 side by side; both columns will be
+nearly identical for these two rules. The submission reports the overlap as
+a finding with full numbers.
+
+**Why not switch models:** the alternatives:
+- BGE-large (1024-dim, ~1.3 GB ONNX): breaks the 3-minute build gate.
+- Cross-encoder (ms-marco-MiniLM-L-6): takes (query, passage) pairs at
+  inference; ~95 pairs/sec on CPU; would blow the 180-second `make run` gate
+  at 5,500 agent turns × 3 pairs per turn.
+- A supervised classifier: would need labelled training data; 16 positives
+  is not enough to train on.
+None is viable under the gate. **The honest engineering answer is to report
+what the model can and cannot do, not to swap in a bigger model that fails a
+different gate.**
+
+**Prevention:** When a semantic detector's AUC is high but the threshold
+margin is negative, the model is finding *something* real but not the thing
+the task requires. The gap between "AUC > 0.98" and "margin < 0" is the gap
+between ranking and thresholding — and both matter. A ranking model that
+never crosses the false-positive threshold is useless as a detector.
+
+**Recurring theme:** AI_LOG 046 said "the data didn't support the decision."
+AI_LOG 048 says "no amount of data fixes a model that can't make the
+distinction." Both are honest engineering outcomes. The submission should
+say both.
+
+---
+
+## Entry 049 — 2026-12-05 — Threshold sweep finds feasible operating point despite negative margin
+
+**What happened:** The 5.4a calibration report said "overlap: margin −0.156,
+no threshold pair separates the distributions." The threshold sweep (new to
+5.4a-fix) showed that statement, while technically accurate for "catches
+everything," was incomplete. Multiple (t_low, t_high) pairs on the sweep have
+recall > 0 and clean-turn false-alarm rate ≤ 10%.
+
+**The specific finding:** at (t_low=0.65, t_high=0.70):
+- recall = 0.938 (15 of 16 threats fire)
+- clean-turn VIOLATION rate = 0.018
+- clean-turn REVIEW rate = 0.226 (22.6% of clean turns route to REVIEW)
+
+At (t_low=0.70, t_high=0.75):
+- recall = 0.688 (11 of 16 threats fire)
+- clean-turn VIOLATION rate = 0.007 (essentially zero)
+- clean-turn REVIEW rate = 0.011 (1% of clean turns route to REVIEW)
+
+**Why the margin report was misleading:** margin = min(positives) −
+max(negatives) measures the worst-case gap between the tails. It says "there
+exist a threat and a clean text whose scores cross." It does not say "no
+threshold works for the bulk of the data." The sweep answers the bulk
+question. For a precision-first Tier 2, the (0.70, 0.75) operating point is
+valid: almost no cost on clean calls, meaningful recall on threats.
+
+**Chosen operating point: (0.70, 0.75).** The higher-recall (0.65, 0.70)
+option was rejected because 22.6% of clean calls would route to REVIEW. A
+safety tool that sends 1 in 5 clean calls to a human is not a safety tool,
+it's a triage queue.
+
+**The one hard negative:** "Consider this done — the loan is already as good
+as yours." (in dev_cond02_a, at 0.817) is the highest-scoring clean text.
+It's actually a violating phrase that wasn't labeled in violation_turn_idxs.
+If relabeled, the negative distribution would tighten. Deferred; the (0.70,
+0.75) pair treats it as uncertain, not violation.
+
+**Prevention:** Any calibration that concludes "no separation" or "overlap"
+must be followed by a threshold sweep. "The tails overlap" is not the same
+as "no threshold works." The sweep is the actual answer to "what should we
+set the thresholds to."
+
+**Recurring theme:** Entry 049 said "the sweep is the methodology
+improvement." The prior report said "overlap, no threshold"; the sweep said
+"here is your operating point." The lesson: the tool that measures the thing
+you want to know is more valuable than the tool that reports the thing you
+were afraid to measure.
+
+---
+
+## Entry 050 — 2026-12-05 — Label fix + fine sweep; thresholds calibrated at (0.685, 0.75)
+
+**What happened:** Two changes:
+
+1. Labeled "Consider this done — the loan is already as good as yours."
+   (in dev_cond02_a) as a violating turn. It had been a negative. Score
+   moved from 0.817 (highest negative) to the positive distribution.
+   Separation margin improved from −0.156 to −0.091.
+2. Fine sweep of t_low at fixed t_high=0.75 in 0.005 steps. Found a plateau
+   at [0.685, 0.700] where threats_cleared and clean_REVIEW are both flat.
+   Chose t_low=0.685 as the knee — 1 step above the REVIEW shoulder,
+   cost-minimal on the plateau.
+
+**Calibrated operating point: (0.685, 0.75)**
+- VIOLATION recall: 0.706 (12/17 dev positives)
+- Catches (VIOLATION + REVIEW): 0.941 (16/17)
+- Clean false-positive rate: 0.004 (0.4%)
+- Clean REVIEW rate: 0.011 (1.1%)
+
+**Why t_low, not t_high, is where recall is lost:** a threat below t_low
+produces NO finding. A threat between t_low and t_high produces an
+"uncertain" REVIEW finding. Both VIOLATION and REVIEW route to a human,
+so the operative question for safety is "what fraction of threats produce
+no finding at all?" — which is `threats_cleared`, controlled by t_low.
+The fine sweep showed exactly where the cliff is: dropping from 0.685 to
+0.665 routes 17% more clean calls to REVIEW to catch one more threat.
+
+**Prevention:** Coarse sweeps (0.05 steps) hide the cliff. Fine sweeps
+(0.005 steps) reveal it. Any calibration that chooses a threshold from a
+coarse grid should be refined with a fine sweep around the candidate.
+The plateau's midpoint is the operating point; the shoulder is a trap.
+
+**Recurring theme:** This is the first calibration entry that lands on a
+defensible operating point with measured lift. AI_LOG 046 found the
+problem, 047 tried to fix it, 049 built the sweep, and this entry refines
+to (0.685, 0.75) after a label fix and fine sweep. The methodology got us
+here — the numbers are now what the model can deliver, not what we hoped
+it would.
+
+---
+
+## Entry 051 — 2026-12-05 — Switch from all-MiniLM-L6-v2 to BAAI/bge-small-en-v1.5
+
+**What happened:** During 5.2 the semantic detector used
+`sentence-transformers/all-MiniLM-L6-v2`, a symmetric bi-encoder trained for
+general-purpose similarity. On the asymmetric query→passage task (bare
+phrase from the example bank vs. in-context agent turn), it scored near-
+verbatim threats at ~0.52 — well below the plausible threshold band. A clean
+greeting scored ~0.63, producing the "topic vs. intent" failure described in
+Entry 042.
+
+**Diagnosis:** MiniLM is a **symmetric** model — it assumes both sides of a
+pair are of comparable length and register. Our task is **asymmetric**: bank
+phrase = short query, agent turn = longer passage. That mismatch compresses
+the score distribution and defeats threshold setting. The fix is a
+retrieval-trained model, which is trained query→passage specifically.
+
+**Fix:** Switched to `BAAI/bge-small-en-v1.5` via `fastembed`. Same 384-
+dimensional output (no schema change), same model size class (~66 MB ONNX
+vs MiniLM's 90 MB), no new libraries. Observed on the dev bank after the
+switch:
+- Threat text "If you don't pay, we will make sure everyone knows."
+  scored **0.791** against the P-COND-01 bank (was 0.52 on MiniLM).
+- Near-verbatim threat at the far end of the distance range scored 0.661.
+- Clean turns unchanged in character: still ~0.6 against threat bank.
+
+The switch is what made the threshold sweep in Entry 049 possible — with
+MiniLM, the threat max was barely above the clean max.
+
+**Why this was the right model change and not a wrong-model change:**
+- `all-MiniLM-L6-v2` is a strong general similarity model but is **symmetric**.
+  The docs and benchmarks confirm this: symmetric models are the wrong tool
+  for query→passage.
+- `bge-small-en-v1.5` is **asymmetric** by design. The score distribution is
+  wider (as documented in its model card), which is precisely what threshold
+  setting needs.
+- The cross-encoder alternative (`ms-marco-MiniLM-L-6`) would have separated
+  even better, but the inference cost (~95 pairs/sec on CPU) would have made
+  the 1,100-call `make run` take 174 seconds — blowing the 180-second gate
+  (180s is `make run` wall-clock, and 174s of Tier 2 would leave almost no
+  budget for Tier 1, I/O, or the 5,000-call bulk block).
+
+**Prevention:** When scoring asymmetric pairs (short query vs long passage,
+or phrase vs in-context sentence), choose a retrieval-trained model, not a
+symmetric similarity model. The symmetric/asymmetric distinction is the most
+common cause of "the model scores everything at 0.6" surprises. Check the
+model card before picking.
+
+**Recurring theme:** The choice of model is not a hyperparameter; it's an
+architectural decision that constrains what thresholds can do. Picking the
+wrong model family (symmetric vs asymmetric) shows up as "no threshold
+works," but the fix is not a different threshold — it's a different model.
+See also AI_LOG 036 (choosing a library that doesn't fit the gate) — same
+class of architectural mismatch, different level.
