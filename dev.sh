@@ -97,8 +97,20 @@ case "$cmd" in
     ;;
 
   bench)
+    shift
     "$0" build
-    docker run --rm sentinel:dev python bench/ablation.py --seeds 10 --seed 0
+    if [ "${1:-ablation}" = "ablation" ]; then
+      docker run --rm -e PYTHONHASHSEED=0 \
+        -v "$REPO_ROOT":/app -w /app "$IMAGE" \
+        python bench/ablation.py --seeds 10 --seed 0
+    elif [ "$1" = "burst" ]; then
+      docker run --rm -e PYTHONHASHSEED=0 \
+        -v "$REPO_ROOT":/app -w /app "$IMAGE" \
+        python bench/burst.py --n "${2:-100000}" --workers "${3:-4}"
+    else
+      echo "usage: ./dev.sh bench {ablation|burst [N] [WORKERS]}" >&2
+      exit 1
+    fi
     ;;
 
   tier-ablation)
