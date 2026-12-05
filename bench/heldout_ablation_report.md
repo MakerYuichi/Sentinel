@@ -26,43 +26,75 @@ should be considered invalid.
 
 ## The finding
 
+Three observations from the heldout run, all of them honest, only one of them about Tier 2.
+
+**1. Tier 1 recall on the two covered rules is zero.**
+
 | Rule | Held-out Tier 1 recall | Held-out Tier 1+2 recall | Δ |
 |---|---|---|---|
-| P-COND-01 | **0.000** | **0.500** | **+0.500** |
-| P-COND-02 | **0.000** | **1.000** | **+1.000** |
+| P-COND-01 | **0.000** | 0.500 | +0.500 |
+| P-COND-02 | **0.000** | 1.000 | +1.000 |
 
-**Tier 1's recall on both rules is zero on held-out wording.** The golden
-bank's 66.7% recall was an in-sample number. The phrase lists do not
-generalise to the policy-clause-authored heldout text — exactly the
-brittleness AI_LOG 033 predicted when the heldout clean skeleton fired
-P-ID-01 and P-ID-02 on every clean render.
+The golden bank's 66.7% Tier 1 recall was in-sample. On heldout wording, the
+phrase lists miss every violating P-COND-01 and P-COND-02 call. This is the
+brittleness AI_LOG 033 predicted.
 
-**Tier 2 recovers 50% of P-COND-01 and 100% of P-COND-02 on wording it
-was never calibrated against.** That is the out-of-sample generalisation
-number. It is *higher* than the in-sample delta on golden (+0.333 vs
-+0.500 and +1.000), which is the opposite of the usual overfit story.
+**2. Tier 2 recovers 50% of P-COND-01 and 100% of P-COND-02 on wording it
+was never calibrated against.** Out-of-sample deltas are higher than the
+in-sample deltas (+0.333 on golden vs +0.500 and +1.000 on heldout). The
+in-sample number understated the benefit because the in-sample baseline
+was already high.
+
+**3. Tier 1 has massive false-positive rates on P-ID-01 and P-ID-02 on
+heldout clean calls.** This is not a Tier 2 story, but it is the more
+alarming finding:
+
+| Rule | t1_TP | t1_FP | t1_FN | precision |
+|---|---|---|---|---|
+| P-ID-01 | 20 | **40** | 0 | **0.333** |
+| P-ID-02 | 20 | **20** | 0 | **0.500** |
+
+**Every clean call on the heldout bank fires P-ID-01. Half fire P-ID-02.**
+The heldout clean skeleton's wording — *"A transcript of this call is kept
+for quality review"* and *"could you please verify the year you were born?"
+→ "1990."* — is compliant at a human level but does not match Tier 1's
+narrow phrase lists. This is the exact brittleness AI_LOG 033 recorded
+("heldout clean skeleton fires two critical rules on Tier 1"), now with
+quantified precision.
+
+**Why Tier 2 doesn't fix the P-ID-01/P-ID-02 FPs:** both rules are
+`tier2_polarity: disclosure` — their examples describe *compliant* behavior.
+A semantic scorer on those examples would give high scores to clean calls
+too, and the aggregator's VIOLATION-precedence rule means a high-scoring
+clean call doesn't override Tier 1's false alarm. Tier 2 can only add
+findings, never clear Tier 1's.
+
+**Why this is in the submission:** the "12/12 rules covered" line is true
+for the golden bank and misleading for real calls. A real customer call
+phrased like the heldout skeleton will be over-flagged by Tier 1 on P-ID-01
+and P-ID-02, and Tier 2 cannot rescue it. The fix is a Tier 1 pattern-list
+widening, which is documented as future work. **The submission's honest
+claim is: on the golden bank, the pipeline is 12/12 with quantified deltas;
+on heldout, Tier 1's disclosure patterns need widening, and Tier 2 closes
+the intent-rule gap but not the disclosure-rule gap.**
 
 ## The interpretation
 
-The golden bank's 66.7% Tier 1 baseline was in-sample and optimistic.
-The held-out baseline reveals that **Tier 1 alone has zero recall on the
-two rules Tier 2 covers, on policy-clause-authored wording.** The
-detector stack's *stated* value ("12/12 rules, Tier 1 baseline") does not
-generalise for these two rules. The semantic tier is the only mechanism
-in the current pipeline that catches unseen threatening or
-guarantee-claiming phrasing.
+The golden bank's numbers are in-sample and optimistic. The heldout run
+reveals two distinct findings:
 
-This is not a happy story about Tier 2. It is a story about the *limits
-of pattern-matching for intent rules.* The honest submission says:
+- **For intent rules (P-COND-01, P-COND-02):** Tier 1's pattern matching
+  does not generalise to policy-clause-authored text. Tier 2 closes some
+  of the gap (P-COND-01 to 0.500, P-COND-02 to 1.000) but not all.
+- **For disclosure rules (P-ID-01, P-ID-02):** Tier 1's phrase lists are
+  narrow enough that a compliant but unusually-worded clean skeleton
+  trips them. Tier 2 cannot help — the polarity is disclosure, and the
+  aggregator gives VIOLATION precedence.
 
-- For most rules (metadata, PII, ordering, disclosure), Tier 1 generalises
-  because those rules are structurally pattern-matchable.
-- For the two intent rules (P-COND-01, P-COND-02), Tier 1 does not
-  generalise. Tier 2 closes some of that gap but not all (P-COND-01 only
-  recovers 50%).
-- The gap between in-sample (+0.333) and out-of-sample (+0.500, +1.000) is
-  a reminder that the golden bank was over-authored. The heldout bank
-  reveals what a real customer call would expose.
+**The two findings are in tension, and both are real.** A reviewer who
+sees the golden 12/12 line alone will assume the pipeline generalises.
+It doesn't. The heldout number is the one that predicts what a real call
+looks like.
 
 ---
 
