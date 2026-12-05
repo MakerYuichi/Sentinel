@@ -13,3 +13,4 @@ htmlcov/
 # data/heldout/*.jsonl
 .pip-cache/
 .pip-cache/
+.env
