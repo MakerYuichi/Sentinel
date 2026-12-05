@@ -2152,7 +2152,7 @@ defense is to reach for the load in the test, not just the shape.
 
 ---
 
-## Entry 055 — 2026-12-06 — Async queue: seq consumed on QueueFull retry; iteration index out of range
+## Entry 056 — 2026-12-06 — Async queue: seq consumed on QueueFull retry; iteration index out of range
 
 **What happened:** `test_async_mode_matches_sync_mode` returned rc=1 with
 `IndexError: list index out of range` at `cli.py:381`, `iteration[seq]`.
@@ -2204,3 +2204,104 @@ looked reasonable, the code didn't crash, but the *index* into a shared
 list drifted. The defense is the invariant test:
 `assert [o.seq for o in results_in_order()] == list(range(N))`.
 Add that to `test_queue.py` in this commit.
+
+---
+
+## Entry 057 — 2026-12-06 — `tier2_skipped` could downgrade a Tier 1 VIOLATION to REVIEW
+
+**What happened:** During Phase 8's invariant sweep, `test_tier1_violation_survives_judge_skip`
+failed with `assert 'REVIEW' == 'VIOLATION'`. The test feeds `aggregate()` a
+clean call with one Tier 1 `violation` finding and `tier2_skipped=True`. It
+expects VIOLATION (the Tier 1 finding dominates). The actual verdict was
+REVIEW — a downgrade.
+
+**Why it's wrong:** The brief's Phase 7 invariant is "the judge may escalate
+a verdict but can never clear a Tier 1 hard violation." The same invariant
+applies when Tier 2 is skipped by the circuit breaker: a Tier 2 outage
+cannot be an excuse to downgrade a Tier 1 VIOLATION. The pre-fix code did:
+
+    if tier2_skipped:
+        return Verdict(status="REVIEW", findings=findings, ...)
+
+That returned REVIEW unconditionally, *before* checking whether any finding
+was a Tier 1 `violation`. A call with a real threat and a breaker-open
+Tier 2 came back as REVIEW — a safety downgrade.
+
+**Diagnosis:** Three contributing causes, each individually reasonable:
+
+1. The fail-closed branch was written against the wrong premise. When 6.3
+   added `tier2_skipped`, the design note said "even a clean call with no
+   findings cannot be cleared to PASS." True. But the note omitted the
+   converse: a violating call with a violation cannot be downgraded to
+   REVIEW. The implementation matched the omission.
+
+2. The pre-fix tests didn't reach the case. `test_verdict.py` tested
+   `tier2_skipped=True` with empty findings (clean-call case, correctly
+   REVIEW) and with uncertain findings (also correctly REVIEW). The
+   interaction with violation findings was untested. The 6.3 commit added
+   9 tier2_skipped tests, none carrying a violation finding into the skip
+   path.
+
+3. The 6.3 commit message claimed the case was covered. It said "VERDICT:
+   unchanged for existing tests because tier2_skipped defaults to False."
+   That was accurate for the default case; it silently assumed the
+   non-default case was covered when it wasn't.
+
+**Why this surfaced in Phase 8, not Phase 6 or 7:** The Phase 7 invariant
+(`test_judge_cannot_clear_critical_violation`) tests the judge escalating
+and not clearing, with `tier2_skipped=False` (the default). The Phase 8
+invariant (`test_tier1_violation_survives_judge_skip`) tests the same claim
+under `tier2_skipped=True`. That second path is a real runtime condition —
+the circuit breaker sets it — but it isn't the default, so the Phase 7
+invariant alone didn't reach it.
+
+**Fix (in commit f149318):** Check for violation findings first; only fail
+closed to REVIEW when there is no violation. The `tier2_skipped=True` field
+stays set on both branches, so a downstream reader can see that Tier 2
+didn't run regardless of the verdict.
+
+**What the invariant suite caught that earlier tests didn't:** The Phase 8
+suite has a coverage-disjoint structure:
+- `test_fail_closed.py` — the fail-closed contract (uncertainty → REVIEW)
+- `test_judge_cannot_clear.py` — the judge invariant (default path)
+- `test_fail_closed.py::test_tier2_skipped_with_violation_stays_violation`
+  — the intersection of the two: fail-closed and a violation present
+
+The intersection is where the bug lived. Each individual test passed; the
+combination failed. This is why the Phase 8 mandate calls for invariant
+verification as a distinct discipline from unit testing — unit tests cover
+the paths; invariants cover the combinations of paths.
+
+**Prevention:**
+
+1. Fail-closed checks must enumerate their assumptions. The 6.3 commit said
+   "even a clean call cannot be cleared to PASS." It should have said:
+   "A clean call goes to REVIEW; a call with an uncertain finding goes to
+   REVIEW; a call with a violation finding stays VIOLATION." Writing the
+   third clause explicitly would have prompted the test.
+
+2. Every mode branch gets a matrix test. For a mode flag like
+   `tier2_skipped`, test with every status the findings list can contain:
+   empty, uncertain-only, violation-only, mixed. Two of four were tested
+   pre-fix; both failures were in the untested pair.
+
+3. Commit messages should not assert coverage. The 6.3 message said
+   "unchanged for existing tests" — accurate and irrelevant. It should
+   have said "existing tests cover empty and uncertain; violation is not
+   covered and is deferred to Phase 8." Honest gap declaration beats
+   implied coverage.
+
+**Recurring theme:** This is the eighth entry where a test's reachability
+matters more than its assertion (013, 024, 032, 033, 040, 045, 055, this).
+The pattern across all eight: the test says the right thing, but the
+fixture doesn't put the code in the state where the assertion can fail.
+The failure mode is invisible — the suite is green, the invariant is
+stated, and the bug ships. The defense is the same every time: the fixture
+must be the adversarial case, not the convenient one.
+
+This is also why the brief puts so much weight on invariant tests. They
+exist precisely to catch what unit tests miss: the intersections, the mode
+combinations, the states a single-path test doesn't reach. The
+`tier2_skipped` downgrade is the cleanest example the project has of
+that — a real safety flaw, on a real runtime path, found by the one test
+whose job was to look in the gap between two other tests.
