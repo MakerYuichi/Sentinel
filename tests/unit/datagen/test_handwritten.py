@@ -51,11 +51,17 @@ def test_handwritten_loads_cleanly():
 
 def test_handwritten_format_examples_excluded():
     """Files under _format_examples/ and any file starting with '_' are
-    excluded from the set."""
+    excluded from the set.
+
+    _format_examples/ MUST exist — its presence is the documentation of the
+    handwritten schema. A missing directory is a real failure, not a skip.
+    """
     hws = load_handwritten()
     example_dir = _HANDWRITTEN_DIR / "_format_examples"
-    if not example_dir.exists():
-        pytest.skip("no _format_examples/")
+    assert example_dir.exists(), (
+        f"{example_dir} is missing. It documents the handwritten schema and "
+        f"must be present. See data/handwritten/README.md."
+    )
     example_ids = set()
     for f in example_dir.glob("*.json"):
         example_ids.add(json.loads(f.read_text())["call"]["call_id"])
@@ -63,6 +69,9 @@ def test_handwritten_format_examples_excluded():
     assert not (loaded_ids & example_ids), (
         f"format examples leaked into the set: {loaded_ids & example_ids}"
     )
+    # Also assert the directory isn't empty — an empty dir passes the existence
+    # check but isn't a schema example.
+    assert example_ids, f"{example_dir} exists but contains no .json files"
 
 
 def test_handwritten_all_calls_ingest_as_accepted():
