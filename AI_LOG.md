@@ -1283,3 +1283,69 @@ label-completeness tests, leakage adapters. Format examples under
 `_format_examples/` are AI-written format guides, excluded by the loader's
 glob. If an AI-written call became a member, "handwritten" would stop being
 true and its phrasing would mirror the generator — inflating the numbers.
+
+
+---
+
+## Entry 036 — 2026-12-05 — Tier 2 (torch + sentence-transformers) cut from Phase 4
+
+**What happened:** The Phase 4 gate requires a cold `docker build` + `docker run`
+under 3 minutes. With torch 2.5.1+cpu + sentence-transformers 3.3.1 + the baked
+all-MiniLM-L6-v2 model, the runtime image was 2.11GB. `pip-compile` for the
+dev lockfile (which includes torch via `-r requirements.in`) hung for 15+
+minutes on dependency resolution. Tier 2 code was empty
+(`src/sentinel/tier2/__init__.py` only); the model was baked but unused.
+
+**Diagnosis:** The heavy dependency was in the image with no consumer. A 15-min
+pip-compile is a symptom of the same problem — torch resolution is expensive
+and the 3-min build budget can't absorb it. Keeping torch means failing the
+gate for a feature that doesn't exist.
+
+**Fix:** Removed `torch==2.5.1+cpu` and `sentence-transformers==3.3.1` (and
+the `--extra-index-url` for PyTorch) from `requirements.in`. Deleted
+`requirements-dev.in` / `requirements-dev.lock` (multi-stage no longer needed).
+Reverted Dockerfile to single-stage. `pytest`/`hypothesis` stay in the runtime
+lock (they're ~15MB; the reviewer's concern was torch at 800MB, not pytest at
+15MB). Image drops from 2.11GB to ~300MB. Cold build fits the 3-minute gate.
+The Dockerfile pin/offline tests (`test_model_revision_is_pinned`,
+`test_offline_env_present`) were removed — no model is baked anymore.
+
+**Prevention:** A dependency must have a consumer. "Bake the model now, wire
+Tier 2 later" fails the gate before the feature exists. Wire Tier 2 first,
+then add the dep in the same commit. The ablation table in `SUBMISSION.md`
+reflects this: only the Tier 1 baseline; "Tier 2 improves recall" is a
+future-phase claim, not made in this submission.
+
+
+---
+
+## Entry 037 — 2026-12-05 — Tier 2 (torch + sentence-transformers) cut from Phase 4
+
+**What happened:** The Phase 4 gate requires a cold `docker build` + `docker run`
+under 3 minutes. With torch 2.5.1+cpu + sentence-transformers 3.3.1 + the
+baked all-MiniLM-L6-v2 model, the runtime image was 2.11GB. A cold build
+attempt in `/tmp/fresh-clone` was still installing torch's transitive deps at
+4:49 before hitting `ERROR: No matching distribution found for torch==2.5.1+cpu`
+(the CPU wheel index has only linux/amd64 wheels, and the clone ran arm64).
+Even a *failed* build took 4:49; a successful one would be 8-15 minutes.
+
+**Diagnosis:** The heavy dependency was in the image with no consumer —
+`src/sentinel/tier2/__init__.py` was empty. Tier 2 was not wired in. The
+reviewer's fallback was explicit: "If Tier 2 isn't working by tonight, revert
+the dependency to keep the build light."
+
+**Fix:** Removed `torch==2.5.1+cpu` and `sentence-transformers==3.3.1` (and
+the `--extra-index-url` for PyTorch) from `requirements.in`. Deleted the
+multi-stage Dockerfile — reverted to single-stage. `pytest`/`hypothesis` stay
+in the runtime lock (~15MB; the reviewer's concern was torch at 800MB, not
+pytest at 15MB). Image drops from 2.11GB to ~300MB.
+
+**Prevention:** A dependency must have a consumer. "Bake the model now, wire
+Tier 2 later" fails the gate before the feature exists. The ablation table in
+`SUBMISSION.md` reflects this: only the Tier 1 baseline; "Tier 2 improves
+recall" is a future-phase claim, not made in this submission.
+
+**Also fixed during this session:** the fresh-clone gate test must build with
+`--platform linux/amd64` (the grader's platform) so the lockfile hashes
+resolve correctly. Without `--platform`, arm64 builds hit CPU-index
+availability gaps that the amd64 grader would never see.
