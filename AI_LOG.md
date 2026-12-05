@@ -2053,9 +2053,13 @@ time, not first-call time."
 5. `tests/unit/test_dockerfile_pinned.py` — asserts the bake step exists,
    the cache path is /opt/fastembed, and both offline env vars are set.
 
-**Measured impact:** cold build (with `--no-cache`) grows to ~X seconds
-(recorded in `bench/cold_build.md`); warm `make run` drops from ~75s to
-~15s because the model is no longer re-fetched per container.
+**Measured impact:** cold build (`--no-cache`) is **243.8 s** — 170.7 s
+pip install + 65.6 s model bake + ~7 s image export. Wall time with
+Docker daemon overhead: 4:05. Image size grows from 638 MB (pre-bake)
+to **767 MB**. Warm `./dev.sh run` is **37 s** (was ~95-100 s
+pre-bake because of the ~60 s fetch at container start), of which 10.6 s
+is the 5,000-call bulk block at 473 calls/s. Recorded in
+`bench/cold_build.md`.
 
 **Prevention:** When a dependency fetches remote state on first use, the
 Dockerfile must trigger that fetch at build time. The test that would have
