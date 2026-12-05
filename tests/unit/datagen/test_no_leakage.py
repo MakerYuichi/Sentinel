@@ -24,10 +24,10 @@ def _exists(module_name: str) -> bool:
 
 BANK_MODULES = [
     ("golden",      "sentinel.datagen.templates_golden",    True),   # exists
-    ("heldout",     "sentinel.datagen.templates_heldout",   False),  # not yet
-    ("dev",         "sentinel.datagen.templates_dev",       False),  # not yet
-    ("handwritten", "sentinel.datagen.handwritten",         False),  # not yet
-    ("retrieval",   "sentinel.datagen.retrieval_corpus",    False),  # not yet
+    ("heldout",     "sentinel.datagen.templates_heldout",   True),   # exists
+    ("dev",         "sentinel.datagen.templates_dev",       True),   # exists
+    ("handwritten", "sentinel.datagen.handwritten",         True),   # exists
+    ("retrieval",   "sentinel.datagen.retrieval_corpus",    False),  # deferred (cut-list)
 ]
 
 
