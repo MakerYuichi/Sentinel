@@ -1561,3 +1561,125 @@ status fires" (not "no findings"). Threshold decision moves to 5.4.
 procedural sentence is not a lending call. AI_LOG 016 and 011 had the same
 pattern — test fixtures that were valid strings but invalid domain inputs.
 The fix is always: make the fixture realistic, not loosen the test.
+
+---
+
+## Entry 043 — 2026-12-05 — Tier 2 wired into CLI; make run now includes both tiers
+
+**What changed:** `_run_one` in `cli.py` calls `detect_semantic()` after Tier 1
+unless `--tier2 off` is passed. The findings list returned contains both tiers.
+`make run` defaults to Tier 2 on; `bench/ablation.py` (5.5a) will run both
+configurations from the same call's findings list, filtering by `f.tier`.
+
+**Why this is the right shape:** the ablation's "Tier 1 only" column and
+"Tier 1+2" column should use the SAME call population, not re-run the CLI.
+Filtering the findings list is one pass through the pipeline, two verdict
+computations. That's why `_run_one` returns the full findings list rather
+than a pre-aggregated verdict.
+
+**What changed in the run output:** `make run` numbers will look worse for
+Tier 1 because Tier 2 adds FPs at the placeholder thresholds (0.55/0.80).
+P-COND-01 and P-COND-02 rows will show FPs on clean turns; those are the
+0.63-scoring clean turns we documented in Entry 042. Calibration in 5.4
+will set thresholds that reduce these FPs, or reveal that the banks need
+full sentences. **The 5.2 numbers are honest, the 5.3 wiring is honest,
+the 5.4 numbers are what we ship.**
+
+**Prevention:** any commit that wires a new tier into the pipeline must also
+add a `--tier{N} on|off` flag so the ablation can compare with/without.
+Wiring without a toggle makes the ablation impossible. Same discipline as
+AI_LOG 036 ("a dependency must have a consumer") applied to tiers.
+
+---
+
+## Entry 044 — 2026-12-05 — Tier 2 wiring broke the gap-closed check
+
+**What happened:** After wiring Tier 2 into `_run_one`, `./dev.sh run` (both
+with and without `--tier2`) printed dozens of "gap closed" messages for the
+declared Tier 1 gaps `gold_cond01_b_neighbours` and
+`gold_cond02_b_basically_certain`. With `--tier2 off` the messages shouldn't
+appear at all — the flag wasn't propagating, or the gap check was reading
+Tier 2 findings.
+
+**Why it's wrong:** `known_tier1_gaps` is a claim about Tier 1's behavior,
+not about the combined verdict. If Tier 2 catches a declared Tier 1 gap, that
+is the *expected improvement* — the declared gap correctly identified a case
+Tier 1 misses, and Tier 2 closed it. That is not a stale declaration and
+should not trigger the "gap closed, update the declaration" message.
+
+**Diagnosis:** The gap-closed loop computed `fired = {f.rule_id for f in
+r["findings"]}` without filtering by tier. With `--tier2 on`, `r["findings"]`
+includes tier2 findings; the declared gap fires as tier2, so the check thinks
+the gap is "closed." With `--tier2 off`, the flag apparently wasn't
+propagating to the bulk loop or the row accumulation — a second bug.
+
+**Fix:**
+1. Filter `fired` to `f.tier == "tier1"` in the gap-closed check.
+2. Audit the `--tier2` flag propagation to both the metrics loop and the
+   bulk loop.
+3. Add two regression tests: `--tier2 off` must produce no gap-closed
+   messages; `--tier2 on` must produce no gap-closed messages (Tier 1 still
+   misses the gaps — that's the *point* of a declared Tier 1 gap).
+
+**Prevention:** Any check that asserts "X is a Tier-1 miss" must filter
+findings by tier. Mixed-tier findings lists make every such check silent-
+wrong. When wiring a new tier, every assertion that reads `findings` must
+be audited: is it about the combined verdict, or about a specific tier?
+The gap-closed check is Tier-1-only by construction; the wiring commit
+must filter accordingly.
+
+**Recurring theme:** The same wiring pattern breaks the same class of
+check every time. AI_LOG 030 (variants broke consumers), this (tier2 broke
+the gap check). The fix is always to grep the consumers of the changed
+data and audit each one.
+
+---
+
+## Entry 045 — 2026-12-05 — Per-rule table and gap check counted Tier 2 as Tier 1
+
+**What happened:** After wiring Tier 2 into `_run_one`, the per-rule table
+showed P-COND-01 `TP=60, FP=60, FN=0` (was `TP=40, FN=20, 20 declared gap`),
+the gap-closed check spammed 40 messages for the two declared gaps, and the
+cross-rule block showed both P-COND-01 and P-COND-02 firing on every call
+(980 emissions). None of this was a Tier 1 change — Tier 1 still behaves
+exactly as it did. The counts were reading `r["findings"]` (both tiers) and
+treating every Tier 2 finding as if it were Tier 1.
+
+**Why it's wrong:** The per-rule table is a Tier 1 report. Its columns are:
+- `TP` — Tier 1 fires on a violating call
+- `FP` — Tier 1 fires on a clean call
+- `FN` — Tier 1 misses a violating call
+- `declared_gap` — the miss is declared
+- `declared_fp` — the clean fire is declared
+
+Tier 2 findings are not evidence about Tier 1. Tier 2 catching a declared
+Tier 1 gap is exactly the *expected* improvement — it should not appear as
+`TP=60` (as if Tier 1 caught it) or as `FP=60` (as if the clean turn is
+now a violation).
+
+**Diagnosis:** The 5.3 wiring added Tier 2 findings to the `findings` list
+returned by `_run_one`. Three counters read that list without filtering:
+`_counts_per_rule`, `_counts_cross_rule`, and the gap-closed loop in
+`main()`. Each is a Tier 1 report by construction. The fix is to filter to
+`f.tier == "tier1"` in all three.
+
+**Fix:**
+1. `_counts_per_rule`: `fired = {f.rule_id for f in r["findings"] if f.tier == "tier1"}`
+2. `_counts_cross_rule`: same filter
+3. gap-closed loop: same filter, renamed `fired` to `tier1_fired`
+
+The confusion matrix is intentionally *not* filtered — it reflects the
+combined verdict (Tier 1 + Tier 2), which is the real system's behavior.
+
+**Prevention:** Any counter or report that is about a specific tier must
+filter by `f.tier`. The row's `findings` list contains the full set; each
+report declares which tier it's about. The 5.3 wiring changed the composition
+of `findings` without auditing the readers. Grep `f.rule_id for f in
+r["findings"]` before committing a tier-wiring change.
+
+**Recurring theme:** This is the sixth "schema change broke a consumer"
+bug (030, 031, 032, 033, 040, 045). The composition change (findings now
+contain both tiers) is exactly the kind of modification that requires
+grep-auditing every consumer. Same discipline as AI_LOG 030 ("schema
+changes propagate; the change is not complete until every consumer is
+audited").

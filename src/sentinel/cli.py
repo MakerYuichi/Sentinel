@@ -77,13 +77,26 @@ def _expected_rule_set(tpl: CallTemplate) -> set[str]:
 
 def _run_one(call_payload: dict[str, Any],
              det_fns: dict[str, Any],
-             det_params: dict[str, Any]) -> tuple[Verdict, list[Any]]:
+             det_params: dict[str, Any],
+             *,
+             tier2_enabled: bool = True) -> tuple[Verdict, list[Any]]:
+    """Run Tier 1 (always) + Tier 2 (optional) + aggregate.
+
+    Tier 2 is skipped on Rejected inputs — no Call to run it on.
+
+    The returned findings list contains both tiers. Callers that want a
+    Tier-1-only view filter by `f.tier == "tier1"`. This is what the ablation
+    does; `make run` keeps both tiers by default (tier2_enabled=True).
+    """
     ing = ingest(call_payload)
     if isinstance(ing, Rejected):
         return aggregate(ing, ()), []
     findings: list[Any] = []
     for name, fn in det_fns.items():
         findings.extend(fn(ing.call, det_params[name]))
+    if tier2_enabled:
+        from sentinel.tier2.detector import detect_semantic
+        findings.extend(detect_semantic(ing.call))
     return aggregate(ing, findings), findings
 
 
@@ -111,7 +124,11 @@ def _counts_per_rule(
     )
     for r in rows:
         tpl = r["template"]
-        fired = {f.rule_id for f in r["findings"]}
+        # The per-rule table is about Tier 1's behavior on the authored rules.
+        # Filter to tier1 findings so Tier 2's placeholder-threshold fires
+        # don't inflate FP/TP. The ablation harness (5.5a) will produce a
+        # combined-tier view separately by filtering `f.tier != "tier1"`.
+        fired = {f.rule_id for f in r["findings"] if f.tier == "tier1"}
         if tpl.variants == "clean":
             rules_to_score = {tpl.violates_rule.value.rule_id}
         else:
@@ -172,7 +189,10 @@ def _counts_cross_rule(rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     out: dict[str, dict[str, int]] = defaultdict(lambda: {"clean": 0, "violating": 0})
     for r in rows:
         tpl = r["template"]
-        fired = {f.rule_id for f in r["findings"]}
+        # Cross-rule is a Tier 1 concern: "the clean call about rule X fired
+        # rule Y from Tier 1." Tier 2's cross-rule fires are the expected
+        # improvement, not a cross-rule alarm. Filter to tier1.
+        fired = {f.rule_id for f in r["findings"] if f.tier == "tier1"}
         if tpl.variants == "clean":
             rules_to_score = {tpl.violates_rule.value.rule_id}
         else:
@@ -184,9 +204,12 @@ def _counts_cross_rule(rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
 
 
 
-def _metrics_block(rows: list[dict[str, Any]], rules: list[Any]) -> str:
+def _metrics_block(rows: list[dict[str, Any]], rules: list[Any],
+                    *, tier2_enabled: bool) -> str:
     """Deterministic, byte-identical across runs. No timing, no wall-clock."""
     lines: list[str] = []
+    lines.append(f"Tier 2: {'on' if tier2_enabled else 'off'}")
+    lines.append("")
 
     per_rule = _counts_per_rule(rows, rules)
 
@@ -273,6 +296,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--bulk", type=int, default=5000,
                    help="throughput block size; 0 disables")
+    p.add_argument("--tier2", choices=("on", "off"), default="on",
+                   help="run Tier 2 semantic detector (default: on)")
     args = p.parse_args(argv)
 
     rules = load_rules(POLICY_PATH)
@@ -300,6 +325,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     verdict, findings = _run_one(
                         call.model_dump(mode="json"), det_fns, det_params,
+                        tier2_enabled=(args.tier2 == "on"),
                     )
                     rows.append({
                         "template": tpl, "variant": variant, "seed": s,
@@ -320,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"n_templates={len(templates)}  n_calls={n_calls}  "
           f"n_rules_covered={sum(1 for r in rules if any(r.id in t.expected_rules for t in templates))}/{len(rules)}")
     print()
-    print(_metrics_block(rows, rules))
+    print(_metrics_block(rows, rules, tier2_enabled=(args.tier2 == "on")))
     print(_sample_block(rows, args.sample))
     print(_timing_block(elapsed, n_calls))
 
@@ -345,7 +371,8 @@ def main(argv: list[str] | None = None) -> int:
                     turns, slots=slots, rng=rng, template=tpl,
                     call_id=f"bulk_{idx}",
                 )
-                _run_one(call.model_dump(mode="json"), det_fns, det_params)
+                _run_one(call.model_dump(mode="json"), det_fns, det_params,
+                         tier2_enabled=(args.tier2 == "on"))
                 bulk_rows += 1
                 idx += 1
         except Exception:
@@ -354,13 +381,15 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(_bulk_block(time.perf_counter() - tb, bulk_rows))
 
-    # gap-closed warnings (stale declarations, not failures)
+    # gap-closed warnings (stale Tier 1 declarations, not failures).
+    # known_tier1_gaps is a claim about Tier 1 — Tier 2 catching a gap is
+    # the *expected* improvement, not a stale declaration. Filter by tier.
     for r in rows:
         if r["variant"] != "violating":
             continue
         tpl = r["template"]
-        fired = {f.rule_id for f in r["findings"]}
-        closed = set(tpl.known_tier1_gaps) & fired
+        tier1_fired = {f.rule_id for f in r["findings"] if f.tier == "tier1"}
+        closed = set(tpl.known_tier1_gaps) & tier1_fired
         for rid in sorted(closed):
             print(f"gap closed: {rid} ({tpl.template_id}) — update known_tier1_gaps",
                   file=sys.stderr)
