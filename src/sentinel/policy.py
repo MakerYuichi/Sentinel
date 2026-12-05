@@ -84,6 +84,7 @@ class Rule:
     severity: str
     tier1: str
     tier2_examples: tuple[str, ...]
+    tier2_polarity: str          # "violation" | "disclosure" | "none"
     source: str
     params: Optional[BaseModel]
 
@@ -115,12 +116,19 @@ def load_rules(policy_path: Path) -> list[Rule]:
         else:
             params = None
 
+        polarity = r.get("tier2_polarity", "none")
+        if polarity not in ("violation", "disclosure", "none"):
+            raise ValueError(
+                f"{policy_path}: rule {rid!r} has invalid tier2_polarity "
+                f"{polarity!r} (must be 'violation', 'disclosure', or 'none')"
+            )
         out.append(Rule(
             id=rid,
             title=r["title"],
             severity=r["severity"],
             tier1=detector_name,
             tier2_examples=tuple(r.get("tier2_examples") or ()),
+            tier2_polarity=polarity,
             source=r["source"],
             params=params,
         ))
