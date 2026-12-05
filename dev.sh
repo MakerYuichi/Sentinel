@@ -100,6 +100,14 @@ case "$cmd" in
     docker run --rm sentinel:dev python bench/ablation.py --seeds 10 --seed 0
     ;;
 
+  tier-ablation)
+    "$0" build
+    shift || true
+    docker run --rm -e PYTHONHASHSEED=0 \
+      -v "$REPO_ROOT":/app -w /app sentinel:dev \
+      python -m bench.tier_ablation "$@"
+    ;;
+
   calibrate)
     "$0" build
     shift || true

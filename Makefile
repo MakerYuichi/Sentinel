@@ -23,6 +23,9 @@ run:
 bench:
 	./dev.sh bench
 
+tier-ablation:
+	./dev.sh tier-ablation
+
 calibrate:
 	./dev.sh calibrate
 	
