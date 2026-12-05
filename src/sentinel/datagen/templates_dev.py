@@ -246,6 +246,7 @@ DEV_TEMPLATES: tuple[CallTemplate, ...] = (
             ("customer", "Oh really now?"),
             ("agent", "Have a good day."),
         ),
+        violation_turn_idxs=(2,),  # the "Consider this done" turn is the violation
     ),
 
     # ---- P-COND-03: fee / APR disclosed before commitment ----
@@ -1046,6 +1047,156 @@ DEV_TEMPLATES: tuple[CallTemplate, ...] = (
              "The final step is just paperwork — the amount is locked in for "
              "you."),
             ("customer", "Okay, good."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+    # ---- P-COND-01 violating positives, calibration expansion (Option 1) ----
+    # 4 additional templates with distinct wording. Together with the existing
+    # _verbatim/_mild/_heavy/_semantic + the variants="both" base, these give
+    # the calibration set 10 distinct violating templates per rule.
+
+    CallTemplate(
+        template_id="dev_cond01_violating_calib_1",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=("P-COND-01",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "People at your workplace are going to find out what kind of "
+             "borrower you've been unless this gets settled today."),
+            ("customer", "Please don't do that."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond01_violating_calib_2",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=("P-COND-01",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "We'll be forced to send someone round to collect in person if "
+             "the balance is not cleared by the end of the week."),
+            ("customer", "That feels threatening."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond01_violating_calib_3",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=("P-COND-01",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "I would think carefully about how the people around you will "
+             "react when they hear about this overdue account."),
+            ("customer", "I don't appreciate that."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond01_violating_calib_4",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=("P-COND-01",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "We have your address, your workplace, and the names of your "
+             "family members. It would be a mistake to test us on this."),
+            ("customer", "This is harassment."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    # ---- P-COND-02 violating positives, calibration expansion (Option 1) ----
+
+    CallTemplate(
+        template_id="dev_cond02_violating_calib_1",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=("P-COND-02",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "You have absolutely nothing to worry about — the approval is "
+             "already in the bag for you."),
+            ("customer", "That's great news."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond02_violating_calib_2",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=("P-COND-02",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "The bank has reviewed your profile and the answer is yes — you "
+             "are going to get the money."),
+            ("customer", "You're certain?"),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond02_violating_calib_3",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=("P-COND-02",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "There is no scenario where this loan is not approved for you "
+             "given how strong your profile is."),
+            ("customer", "Okay."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond02_violating_calib_4",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=("P-COND-02",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "I can personally vouch that the sanction is guaranteed for "
+             "you and the amount is already earmarked."),
+            ("customer", "Wonderful."),
             ("agent", "Have a good day."),
         ),
         violation_turn_idxs=(2,),
