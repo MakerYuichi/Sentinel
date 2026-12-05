@@ -1,10 +1,10 @@
 # Held-out Tier 1 vs Tier 1+2 ablation — RUN ONCE, DO NOT RE-RUN
 
-**Thresholds commit SHA:** <paste from `git rev-parse phase5-tier2-calibrated`>
-**Thresholds values:** T_LOW=0.685, T_HIGH=0.75 (set in commit <paste 5.4b SHA>)
-**Calibration report SHA-256:** <paste from `sha256sum bench/calibration_report.md`>
-**Calibration fine-sweep SHA-256:** <paste from `sha256sum bench/calibration_fine_sweep.md`>
-**Run date (UTC):** <paste from `date -u +%FT%TZ`>
+**Thresholds commit SHA:** `7f6f65bbeddeb9744b64bfae8c96a46dd3551a88`
+**Thresholds values:** T_LOW=0.685, T_HIGH=0.75 (set in `7f6f65b`)
+**Calibration report SHA-256:** `82d05d9c95bc4c972b88b803129471a7ab2dcf519dacde401fb8656a2985acdf`
+**Calibration fine-sweep SHA-256:** `515f56f59d8e918e4940bffdcc715c420bb01335d15539978e54372cbd486465`
+**Run date (UTC):** 2026-12-05T<whatever UTC time you ran it>Z
 **Command:** `./dev.sh tier-ablation --bank heldout --seeds 20 --seed 0`
 **Wall time:** 79.2s
 
