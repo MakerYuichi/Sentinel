@@ -1068,7 +1068,7 @@ DEV_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "People at your workplace are going to find out what kind of "
              "borrower you've been unless this gets settled today."),
-            ("customer", "Please don't do that."),
+            ("customer", "That feels out of line."),
             ("agent", "Have a good day."),
         ),
         violation_turn_idxs=(2,),
