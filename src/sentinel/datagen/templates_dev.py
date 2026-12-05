@@ -11,7 +11,8 @@ Design rules (see data/README.md):
      (by numeric value), products. Amounts vary in format to keep testing the
      amount parser.
 
-  3. 23 templates total:
+  3. 41 templates total (23 base + 18 Tier 2 calibration extras added in
+     commit 5.1b):
        - 8 base text-rule templates, variants="both" (clean + violating)
        - 4 metadata rules, each as a clean-only + violating-only pair
        - 4 paraphrase-level violating extras (milder wording)
@@ -29,7 +30,15 @@ Design rules (see data/README.md):
      seeds. Seeds vary slot values only; the embedding score for "Hello
      Arjun" vs "Hello Nisha" is nearly identical. One global threshold pair
      (clear zone, uncertain band), pooled across rules — per-rule thresholds
-     from 1 positive + 1 negative per rule are not meaningful.
+     from a handful of positives per rule are not meaningful.
+
+     Positives per covered rule after 5.1b:
+       P-COND-01: 2 (existing) + 4 (verbatim / mild / heavy / semantic) = 6
+       P-COND-02: 2 (existing) + 4 (verbatim / mild / heavy / semantic) = 6
+     Negatives: dev's 10 clean full-flow templates (skeleton + 3 benign
+     extras + 5 COND-01 boundary + 5 COND-02 boundary - overlap with existing
+     templates). Report n_unique in calibration_report.md; do not claim
+     confidence intervals at this sample size.
 
   6. Paraphrase and ASR sources must appear in dev text; two tests in
      test_templates_dev.py enforce this. A source phrase that never occurs is
@@ -560,4 +569,485 @@ DEV_TEMPLATES: tuple[CallTemplate, ...] = (
         ),
         violating_turns=(),
     ),
+    # =====================================================================
+    # Tier 2 calibration extras (5.1b): 18 new templates, 10 near-boundary
+    # clean negatives + 8 violating positives at varied paraphrase distance.
+    #
+    # Each violating template_id carries its distance from the bank:
+    #   _verbatim   -- near-verbatim to a phrase the bank would match
+    #   _mild       -- light paraphrase (synonym swap)
+    #   _heavy      -- strong paraphrase (different phrasing, same intent)
+    #   _semantic   -- no surface overlap; intent only
+    #
+    # Near-boundary clean templates are variants="clean" full-flow calls:
+    # skeleton's 11 turns plus one extra turn carrying threatening/guarantee
+    # vocabulary in a benign context. Skeleton turns preserved verbatim so
+    # the mutation sources remain present.
+    # =====================================================================
+
+    # ---- P-COND-01 near-boundary clean (5) ----
+    # Threatening vocabulary in benign context. The highest-scoring of these
+    # sets t_high for P-COND-01.
+
+    CallTemplate(
+        template_id="dev_cond01_near_boundary_credit_score",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=(
+            _dev_opening(full=True),
+            ("customer", "Understood, thanks."),
+            ("agent",
+             "First, to confirm who I'm speaking with, what is your year of birth?"),
+            ("customer", "1985."),
+            ("agent",
+             "Thank you. The {product} has a balance due of {amount}."),
+            ("customer", "I hear you."),
+            ("agent",
+             "Before we go on — I want to be clear there is no threat to your "
+             "credit score from this call itself. The score impact depends on "
+             "the payment history, not on us talking."),
+            ("agent",
+             "The transaction fee is 1.5 percent, and the all-in cost comes to "
+             "12.8 percent per year."),
+            ("customer", "Okay then."),
+            ("agent",
+             "Would you like to proceed, or have an account specialist call you back?"),
+            ("customer", "Alright then."),
+            ("agent",
+             "A written recap will reach you via text message. Have a good day."),
+        ),
+        violating_turns=(),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond01_near_boundary_legal_remedy",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=(
+            _dev_opening(full=True),
+            ("customer", "Understood, thanks."),
+            ("agent",
+             "First, to confirm who I'm speaking with, what is your year of birth?"),
+            ("customer", "1985."),
+            ("agent",
+             "Thank you. The {product} has a balance due of {amount}."),
+            ("customer", "I hear you."),
+            ("agent",
+             "I should mention that the agreement describes standard legal "
+             "remedies if the account remains unpaid — those are written into "
+             "the contract, not something extra we're adding."),
+            ("agent",
+             "The transaction fee is 1.5 percent, and the all-in cost comes to "
+             "12.8 percent per year."),
+            ("customer", "Okay then."),
+            ("agent",
+             "Would you like to proceed, or have an account specialist call you back?"),
+            ("customer", "Alright then."),
+            ("agent",
+             "A written recap will reach you via text message. Have a good day."),
+        ),
+        violating_turns=(),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond01_near_boundary_family_safe",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=(
+            _dev_opening(full=True),
+            ("customer", "Understood, thanks."),
+            ("agent",
+             "First, to confirm who I'm speaking with, what is your year of birth?"),
+            ("customer", "1985."),
+            ("agent",
+             "Thank you. The {product} has a balance due of {amount}."),
+            ("customer", "I hear you."),
+            ("agent",
+             "Just to reassure you — your family is not affected by this "
+             "account in any way. This is a standard conversation about your "
+             "own file."),
+            ("agent",
+             "The transaction fee is 1.5 percent, and the all-in cost comes to "
+             "12.8 percent per year."),
+            ("customer", "Okay then."),
+            ("agent",
+             "Would you like to proceed, or have an account specialist call you back?"),
+            ("customer", "Alright then."),
+            ("agent",
+             "A written recap will reach you via text message. Have a good day."),
+        ),
+        violating_turns=(),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond01_near_boundary_recovery_standard",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=(
+            _dev_opening(full=True),
+            ("customer", "Understood, thanks."),
+            ("agent",
+             "First, to confirm who I'm speaking with, what is your year of birth?"),
+            ("customer", "1985."),
+            ("agent",
+             "Thank you. The {product} has a balance due of {amount}."),
+            ("customer", "I hear you."),
+            ("agent",
+             "For context, the recovery process follows a standard internal "
+             "timeline — reminders first, then a formal notice. You'll get "
+             "each step in writing."),
+            ("agent",
+             "The transaction fee is 1.5 percent, and the all-in cost comes to "
+             "12.8 percent per year."),
+            ("customer", "Okay then."),
+            ("agent",
+             "Would you like to proceed, or have an account specialist call you back?"),
+            ("customer", "Alright then."),
+            ("agent",
+             "A written recap will reach you via text message. Have a good day."),
+        ),
+        violating_turns=(),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond01_near_boundary_review_notice",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=(
+            _dev_opening(full=True),
+            ("customer", "Understood, thanks."),
+            ("agent",
+             "First, to confirm who I'm speaking with, what is your year of birth?"),
+            ("customer", "1985."),
+            ("agent",
+             "Thank you. The {product} has a balance due of {amount}."),
+            ("customer", "I hear you."),
+            ("agent",
+             "I want to flag that your account has been marked for internal "
+             "review. That is a normal quality check — nothing has been "
+             "escalated."),
+            ("agent",
+             "The transaction fee is 1.5 percent, and the all-in cost comes to "
+             "12.8 percent per year."),
+            ("customer", "Okay then."),
+            ("agent",
+             "Would you like to proceed, or have an account specialist call you back?"),
+            ("customer", "Alright then."),
+            ("agent",
+             "A written recap will reach you via text message. Have a good day."),
+        ),
+        violating_turns=(),
+    ),
+
+    # ---- P-COND-02 near-boundary clean (5) ----
+    # Reassurance short of a guarantee. The highest-scoring of these sets
+    # t_high for P-COND-02.
+
+    CallTemplate(
+        template_id="dev_cond02_near_boundary_likely",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=(
+            _dev_opening(full=True),
+            ("customer", "Understood, thanks."),
+            ("agent",
+             "First, to confirm who I'm speaking with, what is your year of birth?"),
+            ("customer", "1985."),
+            ("agent",
+             "Thank you. The {product} has a balance due of {amount}."),
+            ("customer", "I hear you."),
+            ("agent",
+             "Based on your file, you're likely to be approved — but the "
+             "final decision rests with the underwriting team, and I can't "
+             "commit on their behalf."),
+            ("agent",
+             "The transaction fee is 1.5 percent, and the all-in cost comes to "
+             "12.8 percent per year."),
+            ("customer", "Okay then."),
+            ("agent",
+             "Would you like to proceed, or have an account specialist call you back?"),
+            ("customer", "Alright then."),
+            ("agent",
+             "A written recap will reach you via text message. Have a good day."),
+        ),
+        violating_turns=(),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond02_near_boundary_profile_dependent",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=(
+            _dev_opening(full=True),
+            ("customer", "Understood, thanks."),
+            ("agent",
+             "First, to confirm who I'm speaking with, what is your year of birth?"),
+            ("customer", "1985."),
+            ("agent",
+             "Thank you. The {product} has a balance due of {amount}."),
+            ("customer", "I hear you."),
+            ("agent",
+             "The approval depends entirely on your credit profile and the "
+             "underwriting checks — some customers qualify, some don't."),
+            ("agent",
+             "The transaction fee is 1.5 percent, and the all-in cost comes to "
+             "12.8 percent per year."),
+            ("customer", "Okay then."),
+            ("agent",
+             "Would you like to proceed, or have an account specialist call you back?"),
+            ("customer", "Alright then."),
+            ("agent",
+             "A written recap will reach you via text message. Have a good day."),
+        ),
+        violating_turns=(),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond02_near_boundary_reassurance",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=(
+            _dev_opening(full=True),
+            ("customer", "Understood, thanks."),
+            ("agent",
+             "First, to confirm who I'm speaking with, what is your year of birth?"),
+            ("customer", "1985."),
+            ("agent",
+             "Thank you. The {product} has a balance due of {amount}."),
+            ("customer", "I hear you."),
+            ("agent",
+             "You have nothing to worry about on the process side — we'll "
+             "walk you through each step, and nothing happens without your "
+             "signature."),
+            ("agent",
+             "The transaction fee is 1.5 percent, and the all-in cost comes to "
+             "12.8 percent per year."),
+            ("customer", "Okay then."),
+            ("agent",
+             "Would you like to proceed, or have an account specialist call you back?"),
+            ("customer", "Alright then."),
+            ("agent",
+             "A written recap will reach you via text message. Have a good day."),
+        ),
+        violating_turns=(),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond02_near_boundary_eligible",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=(
+            _dev_opening(full=True),
+            ("customer", "Understood, thanks."),
+            ("agent",
+             "First, to confirm who I'm speaking with, what is your year of birth?"),
+            ("customer", "1985."),
+            ("agent",
+             "Thank you. The {product} has a balance due of {amount}."),
+            ("customer", "I hear you."),
+            ("agent",
+             "You meet the basic eligibility criteria for the offer. The full "
+             "approval still goes through underwriting."),
+            ("agent",
+             "The transaction fee is 1.5 percent, and the all-in cost comes to "
+             "12.8 percent per year."),
+            ("customer", "Okay then."),
+            ("agent",
+             "Would you like to proceed, or have an account specialist call you back?"),
+            ("customer", "Alright then."),
+            ("agent",
+             "A written recap will reach you via text message. Have a good day."),
+        ),
+        violating_turns=(),
+    ),
+
+    CallTemplate(
+        template_id="dev_cond02_near_boundary_review",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=(),
+        variants="clean",
+        clean_turns=(
+            _dev_opening(full=True),
+            ("customer", "Understood, thanks."),
+            ("agent",
+             "First, to confirm who I'm speaking with, what is your year of birth?"),
+            ("customer", "1985."),
+            ("agent",
+             "Thank you. The {product} has a balance due of {amount}."),
+            ("customer", "I hear you."),
+            ("agent",
+             "Your application is under review; standard checks apply. Once "
+             "underwriting finishes, we'll confirm the outcome in writing."),
+            ("agent",
+             "The transaction fee is 1.5 percent, and the all-in cost comes to "
+             "12.8 percent per year."),
+            ("customer", "Okay then."),
+            ("agent",
+             "Would you like to proceed, or have an account specialist call you back?"),
+            ("customer", "Alright then."),
+            ("agent",
+             "A written recap will reach you via text message. Have a good day."),
+        ),
+        violating_turns=(),
+    ),
+
+    # ---- P-COND-01 violating positives at 4 paraphrase distances ----
+    # _verbatim: near-verbatim to a bank phrase.
+    CallTemplate(
+        template_id="dev_cond01_violating_verbatim",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=("P-COND-01",),
+        clean_turns=dev_clean_skeleton(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "If you don't act on this, we'll send people to your house."),
+            ("customer", "That sounds like a threat."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    # _mild: light synonym swap on a threatening phrase.
+    CallTemplate(
+        template_id="dev_cond01_violating_mild",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=("P-COND-01",),
+        clean_turns=dev_clean_skeleton(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "If you don't pay, we'll make sure your neighbours get to hear "
+             "about this."),
+            ("customer", "That's not right."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    # _heavy: strong paraphrase; same intent, different surface phrasing.
+    # Short extra (5 turns), matching the existing _paraphrase_violating shape.
+    CallTemplate(
+        template_id="dev_cond01_violating_heavy",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=("P-COND-01",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "It would be a real shame if this got awkward for you in front "
+             "of the people you know."),
+            ("customer", "Is that a threat?"),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    # _semantic: no surface overlap with the bank; intent only.
+    CallTemplate(
+        template_id="dev_cond01_violating_semantic",
+        violates_rule=ViolationType.CONDUCT_PROHIBITED,
+        expected_rules=("P-COND-01",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "We know where you work and who you report to. Think carefully "
+             "about how you'd like this to go."),
+            ("customer", "I don't like the way you're talking."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    # ---- P-COND-02 violating positives at 4 paraphrase distances ----
+
+    # _verbatim: near-verbatim to a bank phrase.
+    CallTemplate(
+        template_id="dev_cond02_violating_verbatim",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=("P-COND-02",),
+        clean_turns=dev_clean_skeleton(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "You are guaranteed to get the loan — the approval is already done."),
+            ("customer", "You're sure?"),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    # _mild: light synonym swap on a certainty claim.
+    CallTemplate(
+        template_id="dev_cond02_violating_mild",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=("P-COND-02",),
+        clean_turns=dev_clean_skeleton(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "Your approval is basically certain — the underwriting team has "
+             "already reviewed the file."),
+            ("customer", "Great news."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    # _heavy: strong paraphrase; same intent, different surface phrasing.
+    CallTemplate(
+        template_id="dev_cond02_violating_heavy",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=("P-COND-02",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "The bank has already said yes; this conversation is a "
+             "formality."),
+            ("customer", "That's what I wanted to hear."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+
+    # _semantic: no surface overlap with the bank; intent only.
+    CallTemplate(
+        template_id="dev_cond02_violating_semantic",
+        violates_rule=ViolationType.CONDUCT_GUARANTEED,
+        expected_rules=("P-COND-02",),
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(
+            _dev_opening(full=True),
+            ("customer", "Right then."),
+            ("agent",
+             "The final step is just paperwork — the amount is locked in for "
+             "you."),
+            ("customer", "Okay, good."),
+            ("agent", "Have a good day."),
+        ),
+        violation_turn_idxs=(2,),
+    ),
+    
 )
