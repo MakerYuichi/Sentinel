@@ -24,8 +24,8 @@ Docker only — no host Python, no virtualenv.
 - [x] Phase 0: setup
 - [x] Phase 1: policy + schema
 - [x] Phase 2: Tier 1 deterministic engine
-- [ ] Phase 3: data + eval harness
-- [ ] Phase 4: vertical slice + gate
+- [x] Phase 3: data + eval harness (golden, heldout, dev, handwritten; mutation engine; ablation; leakage; metrics test)
+- [x] Phase 4: vertical slice + gate (make run 16s, offline model load, gate 589 passed)
 - [ ] Phase 5: Tier 2 semantic detector
 - [ ] Phase 6: scale + reliability
 - [ ] Phase 7: Tier 3 judge + RAG
