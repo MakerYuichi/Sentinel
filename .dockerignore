@@ -9,4 +9,4 @@ htmlcov/
 *.egg-info/
 data/golden/*.jsonl
 data/heldout/*.jsonl
-bench/results/
+bench/results/.pip-cache/
