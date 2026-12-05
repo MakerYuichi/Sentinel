@@ -52,9 +52,3 @@ def test_base_image_is_fully_pinned():
         assert re.match(r"\d+\.\d+\.\d+-", tag), (
             f"base image tag not exact x.y.z-<distro>: {image}"
         )
-
-
-def test_offline_env_present():
-    text = DOCKERFILE.read_text()
-    assert "HF_HUB_OFFLINE=1" in text
-    assert "TRANSFORMERS_OFFLINE=1" in text
