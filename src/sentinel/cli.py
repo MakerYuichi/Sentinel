@@ -298,6 +298,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="throughput block size; 0 disables")
     p.add_argument("--tier2", choices=("on", "off"), default="on",
                    help="run Tier 2 semantic detector (default: on)")
+    p.add_argument("--mode", choices=("sync", "async"), default="sync",
+                   help="pipeline mode: sync (default) or async queue+workers")
+    p.add_argument("--workers", type=int, default=2,
+                   help="worker count in async mode (default: 2)")
+    p.add_argument("--dump-verdicts", action="store_true",
+                   help="emit per-call (call_id, status, reason); testing aid")
     args = p.parse_args(argv)
 
     rules = load_rules(POLICY_PATH)
@@ -313,25 +319,73 @@ def main(argv: list[str] | None = None) -> int:
     rows: list[dict[str, Any]] = []
     n_calls = 0
     t0 = time.perf_counter()
+
+    # Build the (template, variant, seed) iteration order once. Both sync
+    # and async modes consume the same list, so the output list is sorted
+    # by the same key.
+    iteration: list[tuple[Any, str, int]] = []
+    for tpl in templates:
+        for variant, _turns in render_variants(tpl):
+            for s in range(args.seeds):
+                iteration.append((tpl, variant, s))
+
     try:
-        for tpl in templates:
-            for variant, turns in render_variants(tpl):
-                for s in range(args.seeds):
+        if args.mode == "sync":
+            for tpl, variant, s in iteration:
+                rng = random.Random(args.seed + s)
+                slots = draw_slots(rng, slots_bank)
+                turns = dict(render_variants(tpl))[variant]
+                call = build_call(
+                    turns, slots=slots, rng=rng, template=tpl,
+                    call_id=f"{tpl.template_id}_{variant}_{s}",
+                )
+                verdict, findings = _run_one(
+                    call.model_dump(mode="json"), det_fns, det_params,
+                    tier2_enabled=(args.tier2 == "on"),
+                )
+                rows.append({
+                    "template": tpl, "variant": variant, "seed": s,
+                    "verdict": verdict, "findings": findings,
+                })
+                n_calls += 1
+        else:
+            # Async mode: bounded queue + workers. Used by burst benchmarks.
+            import asyncio
+            from sentinel.queue import AuditQueue
+
+            async def _run_async():
+                from sentinel.queue import QueueFull
+                aq = AuditQueue(maxsize=32, n_workers=args.workers)
+                aq.start_workers(
+                    lambda p: _run_one(p, det_fns, det_params,
+                                       tier2_enabled=(args.tier2 == "on"))[0]
+                )
+                for tpl, variant, s in iteration:
                     rng = random.Random(args.seed + s)
                     slots = draw_slots(rng, slots_bank)
+                    turns = dict(render_variants(tpl))[variant]
                     call = build_call(
                         turns, slots=slots, rng=rng, template=tpl,
                         call_id=f"{tpl.template_id}_{variant}_{s}",
                     )
-                    verdict, findings = _run_one(
-                        call.model_dump(mode="json"), det_fns, det_params,
-                        tier2_enabled=(args.tier2 == "on"),
-                    )
-                    rows.append({
-                        "template": tpl, "variant": variant, "seed": s,
-                        "verdict": verdict, "findings": findings,
-                    })
-                    n_calls += 1
+                    # Block-retry: put_or_shed, yield to workers on QueueFull.
+                    while True:
+                        try:
+                            aq.put_or_shed(call.call_id, call.model_dump(mode="json"))
+                            break
+                        except QueueFull:
+                            await asyncio.sleep(0.001)
+                await aq.close(timeout=120.0)
+                return aq.results_in_order()
+
+            outcomes = asyncio.run(_run_async())
+            for seq, oc in enumerate(outcomes):
+                tpl, variant, s = iteration[seq]
+                rows.append({
+                    "template": tpl, "variant": variant, "seed": s,
+                    "verdict": oc.verdict, "findings": list(oc.verdict.findings),
+                })
+                n_calls += 1
     except Exception:
         import traceback
         traceback.print_exc()
@@ -342,12 +396,17 @@ def main(argv: list[str] | None = None) -> int:
         print("error: zero calls processed", file=sys.stderr)
         return 1
 
-    print(f"=== SENTINEL RUN — bank={args.bank} seeds={args.seeds} sample={args.sample} ===")
+    print(f"=== SENTINEL RUN — bank={args.bank} seeds={args.seeds} "
+          f"sample={args.sample} mode={args.mode} ===")
     print(f"n_templates={len(templates)}  n_calls={n_calls}  "
           f"n_rules_covered={sum(1 for r in rules if any(r.id in t.expected_rules for t in templates))}/{len(rules)}")
     print()
     print(_metrics_block(rows, rules, tier2_enabled=(args.tier2 == "on")))
     print(_sample_block(rows, args.sample))
+    if args.dump_verdicts:
+        for r in rows:
+            v = r["verdict"]
+            print(f"__VERDICT__\t{v.call_id}\t{v.status}\t{v.reason}")
     print(_timing_block(elapsed, n_calls))
 
     if args.bulk > 0:
