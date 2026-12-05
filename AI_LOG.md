@@ -1238,3 +1238,48 @@ weight; a source that occurs only in golden or heldout is untested by dev.
 Two tests enforce this at commit time. For ASR tables, bidirectional listing
 is the norm (matching golden and heldout); the "appears in text" check is
 therefore "at least one side of the pair", not "both".
+
+---
+
+## Entry 035 — 2026-12-05 — Handwritten set: derived verdict, label-completeness, partial coverage
+
+**What this covers:** Phase 3.3 (handwritten set) design. Three decisions
+worth recording:
+
+**Derived verdict, not hand-written.** Earlier drafts had the author fill in
+`expected_verdict`. That invites a second source of truth that can contradict
+`expected_rules`. The label now carries only `expected_rules`; the verdict is
+derived via `taxonomy.expected_verdict_status`. A test asserts the derivation.
+
+**Label-completeness from policy numbers, not detectors.** A "messy compliant"
+call — disfluent, interrupted, annoyed — can accidentally exceed the 2.0s
+talk-over limit, the 8.0s dead-air limit, or the 0.6 ASR floor, or slip
+outside the permitted time window or language set. If it does, the call
+violates a rule the label doesn't include — a silent mislabel.
+`test_handwritten_label_completeness_*` reads the policy's numeric thresholds
+and asserts each call stays within them unless the label names the rule.
+This is the discipline heldout's structural test lacks; dev and heldout get
+away with it because they're generated and mutations are declared, but
+hand-authored text is where the mislabel risk lives.
+
+**`tests_rule` on clean calls.** The per-rule counters score a clean row
+against `{violates_rule}`. A handwritten clean call has no template, so the
+adapter needs to know which rule the call is a near-miss for. `tests_rule`
+fills that gap: a near-boundary clean call names the rule it's a near miss
+for; a fully generic clean call leaves it empty, and the counters skip it
+(its findings appear only in the cross-rule block and confusion matrix).
+Without this, clean handwritten calls would crash or miscount.
+
+**Partial coverage by design.** Violating calls for P-TIME-01, P-LANG-01,
+P-LAT-01 are intentionally not authored: metadata thresholds with unit-test
+coverage, no evidence added by a hand-written example. Coverage skews toward
+realism and difficulty (implied threats, verification skipped
+conversationally, messy-but-compliant cleans), not one-per-rule. Recorded in
+`data/handwritten/README.md`.
+
+**AI authorship disclosure.** The handwritten set is authored by the project
+owner. AI is used for tooling only: loader, scaffold script, structural tests,
+label-completeness tests, leakage adapters. Format examples under
+`_format_examples/` are AI-written format guides, excluded by the loader's
+glob. If an AI-written call became a member, "handwritten" would stop being
+true and its phrasing would mirror the generator — inflating the numbers.
