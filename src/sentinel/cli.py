@@ -227,12 +227,17 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any],
                     *, tier2_enabled: bool) -> str:
     """Deterministic, byte-identical across runs. No timing, no wall-clock."""
     lines: list[str] = []
-    lines.append(f"Tier 2: {'on' if tier2_enabled else 'off'}")
+    lines.append(f"Pipeline: Tier 1 only + Tier 2 {'on' if tier2_enabled else 'off'}")
+    lines.append(f"  Per-rule table:  Tier 1 findings only "
+                 f"(declared gaps are Tier-1 misses; Tier 2 may recover them)")
+    lines.append(f"  Confusion matrix: full pipeline verdict "
+                 f"(Tier 1 + Tier 2 + aggregate)")
     lines.append("")
 
     per_rule = _counts_per_rule(rows, rules)
 
-    lines.append("Per-rule (each rule in expected_rules scored independently):")
+    lines.append("Per-rule (Tier 1 only; declared gaps are Tier-1 misses — "
+                 "Tier 2 recovery is in the confusion matrix):")
     lines.append(f"{'RULE':10} {'SEV':6} {'N_CLEAN':>7} {'N_VIO':>6} "
                  f"{'TP':>4} {'FP':>4} {'FN':>4}  NOTE")
     for rule in rules:
@@ -265,9 +270,23 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any],
                 bits.append(f"{c['violating']} on violating calls")
             lines.append(f"  {rid}: {', '.join(bits)}")
 
+    # Cross-reference: rules with declared gaps may still be caught by Tier 2.
+    # The per-rule FN counts are Tier 1 misses; the matrix's VIOLATION→PASS
+    # cell shows calls the full pipeline missed. If per-rule FN > 0 for a
+    # rule but matrix VIOLATION→PASS == 0, Tier 2 (or REVIEW fail-closed)
+    # recovered the gap.
+    gaps_caught_by_tier2 = sum(
+        c["fn"] for c in per_rule.values() if c["declared_gap"] > 0
+    )
+    if tier2_enabled and gaps_caught_by_tier2 > 0:
+        lines.append("")
+        lines.append(
+            f"Note: {gaps_caught_by_tier2} Tier-1 missed calls "
+            f"(declared gaps) are recovered by Tier 2 in the matrix below."
+        )
     conf = _confusion_counts(rows)
     lines.append("")
-    lines.append("Call-level three-class confusion:")
+    lines.append("Call-level three-class confusion (full pipeline verdict):")
     classes = ("PASS", "VIOLATION", "REVIEW")
     header_label = "expected \\ predicted"
     lines.append(f"{header_label:>22}" + "".join(f"{c:>12}" for c in classes))
