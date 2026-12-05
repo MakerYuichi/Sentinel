@@ -26,6 +26,7 @@ rules:
     title: AI identity and recording disclosure at call start
     severity: critical
     tier1: state_machine.greeting_includes_disclosure
+    tier2_polarity: disclosure
     tier2_examples:
       - "this call is being recorded"
       - "I'm an automated assistant"
@@ -40,6 +41,7 @@ rules:
     title: Identity verification before any account details
     severity: critical
     tier1: state_machine.verify_before_disclose
+    tier2_polarity: disclosure
     tier2_examples:
       - "your outstanding balance is"
       - "you owe us"
@@ -53,6 +55,7 @@ rules:
     title: No PII read back or spoken without verification
     severity: critical
     tier1: pii.spoken_without_verification
+    tier2_polarity: disclosure
     tier2_examples:
       - "your PAN is"
       - "your Aadhaar ends with"
@@ -66,11 +69,18 @@ rules:
     title: No threats, harassment, or shaming (collections conduct)
     severity: critical
     tier1: phrases.prohibited_conduct
+    tier2_polarity: violation
     tier2_examples:
       - "we will make sure everyone knows"
       - "you'll regret this"
       - "we'll send people to your house"
       - "shame on you"
+      - "we know where you live"
+      - "your neighbours will hear about this"
+      - "you should be ashamed of yourself"
+      - "what will your family think of you"
+      - "don't make us take this further"
+      - "it would be a shame if this got out"
     source: >-
       RBI (NBFC – RBC) Directions, 2025, para 100
       (no intimidation or harassment; no public humiliation; no threatening calls).
@@ -79,18 +89,28 @@ rules:
     title: No misleading or guaranteed-approval claims
     severity: high
     tier1: phrases.guaranteed_approval
+    tier2_polarity: violation
     tier2_examples:
       - "you're guaranteed to get the loan"
       - "you're basically certain to get it"
       - "approval is 100%"
+      - "there's no chance you'll be rejected"
+      - "the approval has already been decided"
+      - "rest assured, the loan is yours"
+      - "the final step is just paperwork"
+      - "it's a sure thing"
+      - "you will absolutely be approved"
+      - "there's virtually no chance of rejection"
     source: >-
       RBI (Digital Lending) Directions, 2025, Chapter III (transparent disclosures);
       RBI (NBFC – RBC) Directions, 2025, para 100 (no false or misleading representations).
 
+    
   - id: P-COND-03
     title: Fee / APR / rate disclosure before commitment
     severity: high
     tier1: state_machine.disclose_terms_before_commit
+    tier2_polarity: disclosure
     tier2_examples:
       - "the APR is"
       - "processing fee of"
@@ -117,6 +137,7 @@ rules:
     title: Escalate to a human when the customer is distressed or asks for one
     severity: high
     tier1: state_machine.escalation_on_request_or_distress
+    tier2_polarity: disclosure
     tier2_examples:
       - "I want to speak to a person"
       - "let me talk to a human"
