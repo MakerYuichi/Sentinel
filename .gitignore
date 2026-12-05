@@ -11,3 +11,4 @@ htmlcov/
 # Data (added when we actually generate it — Phase 3)
 # data/golden/*.jsonl
 # data/heldout/*.jsonl
+.pip-cache/

@@ -71,16 +71,19 @@ case "$cmd" in
     ;;
 
   lock)
+    mkdir -p .pip-cache
     docker run --rm \
       --user "$(id -u):$(id -g)" \
       --platform "$SENTINEL_PLATFORM" \
       -e PYTHONPATH=/tmp/pip-tools \
       -e HOME=/tmp \
-      -v "$REPO_ROOT":/app -w /app "$BASE_IMAGE" \
+      -v "$REPO_ROOT":/app -w /app \
+      -v "$REPO_ROOT/.pip-cache":/pip-cache \
+      "$BASE_IMAGE" \
       sh -c "pip install --quiet --no-cache-dir --target=/tmp/pip-tools \
                'pip==${SENTINEL_PIP_VERSION}' 'pip-tools==${PIP_TOOLS_VERSION}' && \
              python -m piptools compile --generate-hashes \
-               --cache-dir /tmp/pip-tools-cache \
+               --cache-dir /pip-cache \
                --output-file=requirements.lock requirements.in"
     ;;
 
