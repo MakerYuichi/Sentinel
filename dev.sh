@@ -105,6 +105,10 @@ case "$cmd" in
     find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
     ;;
 
+  test)
+  docker run --rm -e PYTHONHASHSEED=0 "$IMAGE" pytest -q
+  ;;
+
   *)
     docker run --rm -v "$REPO_ROOT":/app -w /app "$IMAGE" "$@"
     ;;

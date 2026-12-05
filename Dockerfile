@@ -12,7 +12,6 @@ WORKDIR /app
 COPY requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.lock
 
-COPY policy/ ./policy/
-COPY src/ ./src/
+COPY . .
 
 CMD ["python", "-m", "sentinel", "--bank", "golden", "--seeds", "20", "--sample", "3", "--seed", "0", "--bulk", "5000"]
