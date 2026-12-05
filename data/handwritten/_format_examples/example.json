@@ -1,0 +1,22 @@
+{
+  "call": {
+    "call_id": "hw_format_example",
+    "started_at": "2026-12-03T10:00:00+05:30",
+    "customer_tz": "Asia/Kolkata",
+    "language": "en",
+    "turns": [
+      {"idx": 0, "speaker": "agent", "start": 0.0, "end": 3.0,
+       "text": "This is an automated assistant, and this call is being recorded.",
+       "asr_conf": 0.95},
+      {"idx": 1, "speaker": "customer", "start": 3.5, "end": 5.0,
+       "text": "Speaking.", "asr_conf": 0.95}
+    ]
+  },
+  "label": {
+    "labeled_by": "Sanchi Agarwal",
+    "expected_verdict": "PASS",
+    "expected_rules": [],
+    "tests_rule": null,
+    "notes": "Format example — excluded from the set by the leading underscore in the filename."
+  }
+}
