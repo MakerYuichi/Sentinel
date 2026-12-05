@@ -17,7 +17,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from sentinel.datagen.template_types import build_call, draw_slots
+from sentinel.datagen.template_types import build_call, draw_slots, render_variants
 from sentinel.datagen.templates_golden import GOLDEN_SLOTS, GOLDEN_TEMPLATES
 from sentinel.datagen.taxonomy import expected_verdict_status
 from sentinel.datagen.taxonomy import by_rule_id
@@ -40,8 +40,9 @@ POLICY_PATH = Path(__file__).resolve().parents[1] / "policy" / "policy.yaml"
 
 
 def _audit_tier1(call, det_fns, det_params):
+    from sentinel.ingest import Accepted, Rejected
     ing = ingest(call.model_dump(mode="json"))
-    if isinstance(ing, tuple) and hasattr(ing, "reason"):  # Rejected
+    if isinstance(ing, Rejected):
         return aggregate(ing, ()), []
     findings = []
     for name, fn in det_fns.items():
@@ -67,11 +68,10 @@ def run_ablation(
     )
 
     for tpl in GOLDEN_TEMPLATES:
-        for variant in ("clean", "violating"):
+        for variant, turns in render_variants(tpl):
             for s in range(seeds):
                 rng = random.Random(base_seed + s)
                 slots = draw_slots(rng, GOLDEN_SLOTS)
-                turns = tpl.violating_turns if variant == "violating" else tpl.clean_turns
                 call = build_call(turns, slots=slots, rng=rng, template=tpl,
                                   call_id=f"{tpl.template_id}_{variant}_{s}")
 
