@@ -304,6 +304,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="worker count in async mode (default: 2)")
     p.add_argument("--dump-verdicts", action="store_true",
                    help="emit per-call (call_id, status, reason); testing aid")
+    p.add_argument("--store", choices=("none", "memory", "sqlite"), default="none",
+                   help="idempotency store backend (async mode only)")
+    p.add_argument("--store-path", default="sentinel.db",
+                   help="SQLite store file (when --store sqlite)")
     args = p.parse_args(argv)
 
     rules = load_rules(POLICY_PATH)
@@ -352,14 +356,45 @@ def main(argv: list[str] | None = None) -> int:
             # Async mode: bounded queue + workers. Used by burst benchmarks.
             import asyncio
             from sentinel.queue import AuditQueue
+            from sentinel.store import InMemoryStore, SQLiteStore
+
+            # Store is async-mode only — sync mode keeps the fast path
+            # used by make run. The store is the idempotency guard; it is
+            # only meaningful when calls are arriving concurrently.
+            if args.store == "memory":
+                store = InMemoryStore()
+            elif args.store == "sqlite":
+                store = SQLiteStore(args.store_path)
+            else:
+                store = None
 
             async def _run_async():
                 from sentinel.queue import QueueFull
                 aq = AuditQueue(maxsize=32, n_workers=args.workers)
-                aq.start_workers(
-                    lambda p: _run_one(p, det_fns, det_params,
-                                       tier2_enabled=(args.tier2 == "on"))[0]
-                )
+
+                def process_one(payload):
+                    # The store is keyed on call_id (dedupe_key in ingest).
+                    # We compute the content_hash by ingesting once, then
+                    # hand off to store.lookup_or_store so the second arrival
+                    # of the same call_id short-circuits without recompute.
+                    from sentinel.ingest import Accepted, ingest
+                    ing = ingest(payload)
+                    if not isinstance(ing, Accepted):
+                        # Malformed input still goes through _run_one so the
+                        # SYS-MALFORMED path is preserved; no store record.
+                        return _run_one(payload, det_fns, det_params,
+                                        tier2_enabled=(args.tier2 == "on"))[0]
+                    if store is None:
+                        return _run_one(payload, det_fns, det_params,
+                                        tier2_enabled=(args.tier2 == "on"))[0]
+                    return store.lookup_or_store(
+                        ing.dedupe_key,
+                        ing.content_hash,
+                        lambda: _run_one(payload, det_fns, det_params,
+                                         tier2_enabled=(args.tier2 == "on"))[0],
+                    )
+
+                aq.start_workers(process_one)
                 for tpl, variant, s in iteration:
                     rng = random.Random(args.seed + s)
                     slots = draw_slots(rng, slots_bank)
