@@ -72,18 +72,18 @@ def detect_semantic(
 
     # Batch-embed any agent turns not already cached.
     # embed_batch handles the model call; individual hits are handled below.
-    from sentinel.tier2.embedder import _TURN_CACHE  # read-only inspection
-    missing_texts = [t.text for _, t in agent_turns if t.text not in _TURN_CACHE]
+    # Batch-embed any agent turns not already cached. The cache access is
+    # mediated by the embedder's public interface (not by importing the raw
+    # dict) so the lock is honored and the LRU position is correct.
+    from sentinel.tier2.embedder import _cache_turn, _get_cached
+    missing_texts = [t.text for _, t in agent_turns if _get_cached(t.text) is None]
     if missing_texts:
-        # Embed the missing ones together
-        from sentinel.tier2.embedder import _cache_turn
         vectors = embed_batch(missing_texts)
         for text, vec in zip(missing_texts, vectors):
             _cache_turn(text, vec)
 
-    # Now every agent turn is in the cache
-    from sentinel.tier2.embedder import _TURN_CACHE as cache
-    turn_matrix = np.stack([cache[t.text] for _, t in agent_turns])  # (n_turns, 384)
+    # Every agent turn is now cacheable via _get_cached.
+    turn_matrix = np.stack([_get_cached(t.text) for _, t in agent_turns])  # (n_turns, 384)
 
     findings: list[Finding] = []
     for rule_id, examples in EXAMPLE_BANK.items():

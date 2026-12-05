@@ -14,6 +14,7 @@ Determinism: ONNX CPU inference is deterministic. A test runs the same text
 from __future__ import annotations
 
 import os
+import threading
 from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
@@ -30,6 +31,19 @@ CACHE_DIR = Path(os.environ.get("FASTEMBED_CACHE_DIR", "/opt/fastembed"))
 # easily. The bound is for long-running processes (Phase 6 workers); 50k is
 # ~200MB at float32 × 384, well within budget.
 _TURN_CACHE_MAX = 50_000
+
+
+# Locks: Phase 6 adds multi-worker concurrency via asyncio.to_thread.
+#
+# _MODEL_LOCK serializes calls into fastembed's .embed() on the single shared
+# model object. fastembed's thread-safety is not documented; serializing is
+# the safe default. Parallelism comes from batch amortization — one embed()
+# call with 5 texts is cheaper per text than 5 separate calls.
+#
+# _TURN_LOCK guards the LRU cache. Under concurrent access, an unlocked
+# OrderedDict can raise KeyError on popitem racing with __getitem__.
+_MODEL_LOCK = threading.Lock()
+_TURN_LOCK = threading.Lock()
 
 
 @lru_cache(maxsize=1)
@@ -50,7 +64,8 @@ def embed_batch(texts: list[str]) -> np.ndarray:
     """
     if not texts:
         return np.zeros((0, EMBED_DIM), dtype=np.float32)
-    vectors = list(_model().embed(texts))
+    with _MODEL_LOCK:
+        vectors = list(_model().embed(texts))
     arr = np.asarray(vectors, dtype=np.float32)
     # L2-normalize: fastembed already returns normalized vectors for
     # MiniLM-L6-v2, but we normalize explicitly so cosine similarity is a
@@ -85,22 +100,40 @@ _TURN_CACHE: "OrderedDict[str, np.ndarray]" = OrderedDict()
 
 
 def _cache_turn(text: str, vec: np.ndarray) -> None:
-    """Insert into the LRU cache. If full, evict the least-recently-used."""
-    if text in _TURN_CACHE:
-        _TURN_CACHE.move_to_end(text)
-        return
-    _TURN_CACHE[text] = vec
-    if len(_TURN_CACHE) > _TURN_CACHE_MAX:
-        _TURN_CACHE.popitem(last=False)
+    """Insert into the LRU cache. If full, evict the least-recently-used.
+
+    Thread-safe: concurrent _cache_turn and _get_cached calls are serialized
+    by _TURN_LOCK. Phase 6's multi-worker pipeline is the caller that needs
+    this — see AI_LOG 055.
+    """
+    with _TURN_LOCK:
+        if text in _TURN_CACHE:
+            _TURN_CACHE.move_to_end(text)
+            return
+        _TURN_CACHE[text] = vec
+        if len(_TURN_CACHE) > _TURN_CACHE_MAX:
+            _TURN_CACHE.popitem(last=False)
+
+
+def _get_cached(text: str) -> np.ndarray | None:
+    """Return the cached vector for *text*, or None if not cached.
+
+    Touches LRU position on hit. Thread-safe under _TURN_LOCK.
+    """
+    with _TURN_LOCK:
+        if text in _TURN_CACHE:
+            _TURN_CACHE.move_to_end(text)
+            return _TURN_CACHE[text]
+        return None
 
 
 def embed_turn(text: str) -> np.ndarray:
-    """Embed one turn (shape (384,)). Cached. Uses _cache_turn, not the
-    dict directly, so LRU eviction is honored.
+    """Embed one turn (shape (384,)). Cached. Uses _get_cached/_cache_turn,
+    not the dict directly, so LRU eviction is honored and locking is correct.
     """
-    if text in _TURN_CACHE:
-        _TURN_CACHE.move_to_end(text)
-        return _TURN_CACHE[text]
+    cached = _get_cached(text)
+    if cached is not None:
+        return cached
     vec = embed_batch([text])[0]
     _cache_turn(text, vec)
     return vec
