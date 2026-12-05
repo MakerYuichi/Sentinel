@@ -91,9 +91,20 @@ def aggregate(
     findings = tuple(sorted(tier1_findings, key=_sort_key))
 
     if tier2_skipped:
-        # Fail closed: the semantic tier was requested but did not run.
-        # Even a call with no findings cannot be cleared to PASS, because
-        # the rules Tier 2 was supposed to evaluate were never evaluated.
+        # If Tier 1 already found a violation, VIOLATION wins — a Tier 2
+        # skip cannot downgrade a Tier 1 hard finding. Only when there is
+        # no Tier 1 violation does tier2_skipped force REVIEW (fail closed
+        # because the semantic tier that would have evaluated the call
+        # never ran).
+        if any(f.status == "violation" for f in findings):
+            rules = sorted({f.rule_id for f in findings if f.status == "violation"})
+            return Verdict(
+                call_id=ingest_result.call.call_id,
+                status="VIOLATION",
+                findings=findings,
+                reason="violations: " + ", ".join(rules) + " (tier2_skipped)",
+                tier2_skipped=True,
+            )
         return Verdict(
             call_id=ingest_result.call.call_id,
             status="REVIEW",
