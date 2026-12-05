@@ -31,6 +31,7 @@ from typing import Any
 from sentinel.datagen.template_types import BankSlots, CallTemplate, build_call, draw_slots
 from sentinel.datagen.template_types import render_variants
 from sentinel.datagen.taxonomy import ViolationType, by_rule_id, expected_verdict_status
+from sentinel.breaker import CircuitBreaker
 from sentinel.ingest import Accepted, Rejected, ingest
 from sentinel.policy import load_rules
 from sentinel.tier1 import registry
@@ -79,7 +80,8 @@ def _run_one(call_payload: dict[str, Any],
              det_fns: dict[str, Any],
              det_params: dict[str, Any],
              *,
-             tier2_enabled: bool = True) -> tuple[Verdict, list[Any]]:
+             tier2_enabled: bool = True,
+             breaker: "CircuitBreaker | None" = None) -> tuple[Verdict, list[Any]]:
     """Run Tier 1 (always) + Tier 2 (optional) + aggregate.
 
     Tier 2 is skipped on Rejected inputs — no Call to run it on.
@@ -94,9 +96,26 @@ def _run_one(call_payload: dict[str, Any],
     findings: list[Any] = []
     for name, fn in det_fns.items():
         findings.extend(fn(ing.call, det_params[name]))
+    if tier2_enabled and breaker is not None and breaker.should_skip():
+        # Breaker is open (or half-open, past the probe quota). Skip Tier 2
+        # and fail closed via the aggregator.
+        verdict = aggregate(ing, findings, tier2_skipped=True)
+        return verdict, findings
+
     if tier2_enabled:
         from sentinel.tier2.detector import detect_semantic
-        findings.extend(detect_semantic(ing.call))
+        import time as _time
+        t2_start = _time.perf_counter()
+        t2_failed = False
+        try:
+            findings.extend(detect_semantic(ing.call))
+        except Exception:
+            t2_failed = True
+            raise
+        finally:
+            if breaker is not None:
+                breaker.record(_time.perf_counter() - t2_start, failed=t2_failed)
+
     return aggregate(ing, findings), findings
 
 
@@ -368,31 +387,36 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 store = None
 
+            # Circuit breaker protects Tier 2. If Tier 2 is off (--tier2 off),
+            # no breaker is needed. If on, breaker is per-run; state does not
+            # carry across CLI invocations (that's a persistent-breaker
+            # future concern, not needed for the burst benchmark).
+            from sentinel.breaker import CircuitBreaker
+            breaker = CircuitBreaker() if args.tier2 == "on" else None
+
             async def _run_async():
                 from sentinel.queue import QueueFull
                 aq = AuditQueue(maxsize=32, n_workers=args.workers)
 
                 def process_one(payload):
-                    # The store is keyed on call_id (dedupe_key in ingest).
-                    # We compute the content_hash by ingesting once, then
-                    # hand off to store.lookup_or_store so the second arrival
-                    # of the same call_id short-circuits without recompute.
                     from sentinel.ingest import Accepted, ingest
                     ing = ingest(payload)
                     if not isinstance(ing, Accepted):
-                        # Malformed input still goes through _run_one so the
-                        # SYS-MALFORMED path is preserved; no store record.
                         return _run_one(payload, det_fns, det_params,
-                                        tier2_enabled=(args.tier2 == "on"))[0]
+                                        tier2_enabled=(args.tier2 == "on"),
+                                        breaker=breaker)[0]
                     if store is None:
                         return _run_one(payload, det_fns, det_params,
-                                        tier2_enabled=(args.tier2 == "on"))[0]
+                                        tier2_enabled=(args.tier2 == "on"),
+                                        breaker=breaker)[0]
                     return store.lookup_or_store(
                         ing.dedupe_key,
                         ing.content_hash,
                         lambda: _run_one(payload, det_fns, det_params,
-                                         tier2_enabled=(args.tier2 == "on"))[0],
+                                         tier2_enabled=(args.tier2 == "on"),
+                                         breaker=breaker)[0],
                     )
+
 
                 aq.start_workers(process_one)
                 for tpl, variant, s in iteration:

@@ -44,6 +44,7 @@ class Verdict:
     status: VerdictStatus
     findings: tuple[Finding, ...]
     reason: str  # one-line summary; empty for PASS
+    tier2_skipped: bool = False  # True when the breaker skipped Tier 2
 
     def __post_init__(self) -> None:
         if self.status == "PASS" and self.findings:
@@ -60,7 +61,12 @@ def _sort_key(f: Finding) -> tuple[str, int, str]:
 
 
 
-def aggregate(ingest_result: IngestResult, tier1_findings: list[Finding] | tuple[Finding, ...]) -> Verdict:
+def aggregate(
+    ingest_result: IngestResult,
+    tier1_findings: list[Finding] | tuple[Finding, ...],
+    *,
+    tier2_skipped: bool = False,
+) -> Verdict:
     """Produce a Verdict from an ingest result and the tier-1 findings.
 
     Rules applied here:
@@ -83,6 +89,19 @@ def aggregate(ingest_result: IngestResult, tier1_findings: list[Finding] | tuple
 
     # Accepted path
     findings = tuple(sorted(tier1_findings, key=_sort_key))
+
+    if tier2_skipped:
+        # Fail closed: the semantic tier was requested but did not run.
+        # Even a call with no findings cannot be cleared to PASS, because
+        # the rules Tier 2 was supposed to evaluate were never evaluated.
+        return Verdict(
+            call_id=ingest_result.call.call_id,
+            status="REVIEW",
+            findings=findings,
+            reason="tier2_skipped",
+            tier2_skipped=True,
+        )
+
     status = status_from_statuses({f.status for f in findings})
 
     if status == "VIOLATION":
