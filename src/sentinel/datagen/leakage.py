@@ -294,3 +294,39 @@ def tier2_examples_leakage(
     examples = tier2_example_ngrams(tier2_examples_by_rule, n)
     bank = bank_ngrams(bank_templates, n)
     return set(examples) & set(bank)
+
+# ---------------------------------------------------------------------------
+# Handwritten adapters
+# ---------------------------------------------------------------------------
+# Handwritten calls are concrete Calls, not templates. Rather than duplicate
+# the n-gram logic, these wrappers reuse turn_ngrams / tokens_of on the
+# (call_id, turns) pairs that handwritten.authored_turns yields. Same shape as
+# templates_golden's authored_turns — the format is the contract, not the type.
+
+def handwritten_ngrams(
+    hw_authored_turns,
+    n: int,
+) -> dict[tuple[str, ...], list[str]]:
+    """Map from each n-gram to the handwritten call IDs that contain it.
+
+    hw_authored_turns is an iterable of (call_id, tuple[(speaker, text), ...])
+    — same shape as `authored_turns(HandwrittenCall)` in handwritten.py.
+    """
+    result: dict[tuple[str, ...], list[str]] = {}
+    for call_id, turns in hw_authored_turns:
+        for gram in turn_ngrams(turns, n):
+            result.setdefault(gram, []).append(call_id)
+    return result
+
+
+def handwritten_short_turns(
+    hw_authored_turns,
+) -> dict[tuple[str, ...], list[str]]:
+    """Map from each short whole turn (<5 tokens) to handwritten call IDs."""
+    result: dict[tuple[str, ...], list[str]] = {}
+    for call_id, turns in hw_authored_turns:
+        for _speaker, text in turns:
+            toks = tokens_of(text)
+            if 1 <= len(toks) <= _SHORT_TURN_MAX_TOKENS:
+                result.setdefault(toks, []).append(call_id)
+    return result

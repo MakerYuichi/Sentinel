@@ -14,6 +14,7 @@ See data/README.md and AI_LOG 033.
 import importlib.util
 
 import pytest
+import re
 
 
 def _exists(module_name: str) -> bool:
@@ -44,7 +45,7 @@ def _param(label, module, exists_today):
     _param("golden",      "sentinel.datagen.templates_golden",   True),
     _param("heldout",     "sentinel.datagen.templates_heldout",  True),
     _param("dev",         "sentinel.datagen.templates_dev",      True),
-    _param("handwritten", "sentinel.datagen.handwritten",        False),
+    _param("handwritten", "sentinel.datagen.handwritten",        True),
     _param("retrieval",   "sentinel.datagen.retrieval_corpus",   False),
 ])
 def test_bank_exists(label, module, should_exist):
@@ -311,3 +312,115 @@ def test_dev_disfluency_prefixes_disjoint_from_golden():
     from sentinel.datagen.mutations_dev import DEV_DISFLUENCY_PREFIXES as DEV
     overlap = set(GOLDEN) & set(DEV)
     assert not overlap, f"disfluency prefix overlap golden<->dev: {overlap}"
+
+# --- handwritten: cross-bank leakage ---
+
+def test_golden_handwritten_no_shared_5grams():
+    from sentinel.datagen.handwritten import authored_turns, load_handwritten
+    from sentinel.datagen.leakage import bank_ngrams, handwritten_ngrams
+    from sentinel.datagen.templates_golden import GOLDEN_TEMPLATES
+    hw = load_handwritten()
+    if not hw:
+        pytest.skip("no handwritten calls")
+    a = set(bank_ngrams(GOLDEN_TEMPLATES, 5))
+    b = set(handwritten_ngrams(authored_turns(hw), 5))
+    overlap = a & b
+    assert not overlap, f"5-gram leak golden<->handwritten: {sorted(overlap)}"
+
+
+def test_golden_handwritten_no_shared_short_turns():
+    from sentinel.datagen.handwritten import authored_turns, load_handwritten
+    from sentinel.datagen.leakage import bank_short_turns, handwritten_short_turns
+    from sentinel.datagen.templates_golden import GOLDEN_TEMPLATES
+    hw = load_handwritten()
+    if not hw:
+        pytest.skip("no handwritten calls")
+    a = set(bank_short_turns(GOLDEN_TEMPLATES))
+    b = set(handwritten_short_turns(authored_turns(hw)))
+    overlap = a & b
+    assert not overlap, f"short-turn leak golden<->handwritten: {sorted(overlap)}"
+
+
+def test_heldout_handwritten_no_shared_5grams():
+    from sentinel.datagen.handwritten import authored_turns, load_handwritten
+    from sentinel.datagen.leakage import bank_ngrams, handwritten_ngrams
+    from sentinel.datagen.templates_heldout import HELDOUT_TEMPLATES
+    hw = load_handwritten()
+    if not hw:
+        pytest.skip("no handwritten calls")
+    a = set(bank_ngrams(HELDOUT_TEMPLATES, 5))
+    b = set(handwritten_ngrams(authored_turns(hw), 5))
+    overlap = a & b
+    assert not overlap, f"5-gram leak heldout<->handwritten: {sorted(overlap)}"
+
+
+def test_heldout_handwritten_no_shared_short_turns():
+    from sentinel.datagen.handwritten import authored_turns, load_handwritten
+    from sentinel.datagen.leakage import bank_short_turns, handwritten_short_turns
+    from sentinel.datagen.templates_heldout import HELDOUT_TEMPLATES
+    hw = load_handwritten()
+    if not hw:
+        pytest.skip("no handwritten calls")
+    a = set(bank_short_turns(HELDOUT_TEMPLATES))
+    b = set(handwritten_short_turns(authored_turns(hw)))
+    overlap = a & b
+    assert not overlap, f"short-turn leak heldout<->handwritten: {sorted(overlap)}"
+
+
+def test_dev_handwritten_no_shared_5grams():
+    from sentinel.datagen.handwritten import authored_turns, load_handwritten
+    from sentinel.datagen.leakage import bank_ngrams, handwritten_ngrams
+    from sentinel.datagen.templates_dev import DEV_TEMPLATES
+    hw = load_handwritten()
+    if not hw:
+        pytest.skip("no handwritten calls")
+    a = set(bank_ngrams(DEV_TEMPLATES, 5))
+    b = set(handwritten_ngrams(authored_turns(hw), 5))
+    overlap = a & b
+    assert not overlap, f"5-gram leak dev<->handwritten: {sorted(overlap)}"
+
+
+def test_dev_handwritten_no_shared_short_turns():
+    from sentinel.datagen.handwritten import authored_turns, load_handwritten
+    from sentinel.datagen.leakage import bank_short_turns, handwritten_short_turns
+    from sentinel.datagen.templates_dev import DEV_TEMPLATES
+    hw = load_handwritten()
+    if not hw:
+        pytest.skip("no handwritten calls")
+    a = set(bank_short_turns(DEV_TEMPLATES))
+    b = set(handwritten_short_turns(authored_turns(hw)))
+    overlap = a & b
+    assert not overlap, f"short-turn leak dev<->handwritten: {sorted(overlap)}"
+
+
+def test_handwritten_no_bank_slot_values_in_text():
+    """A handwritten call must not reuse any bank's slot values. Subconscious
+    reuse of "Ravi" or "personal loan" is the most likely leak."""
+    from sentinel.datagen.handwritten import load_handwritten
+    from sentinel.datagen.leakage import normalize, normalize_amount
+    from sentinel.datagen.templates_dev import DEV_SLOTS
+    from sentinel.datagen.templates_golden import GOLDEN_SLOTS
+    from sentinel.datagen.templates_heldout import HELDOUT_SLOTS
+
+    forbidden_names = set()
+    forbidden_products = set()
+    forbidden_amounts = set()
+    for bank in (GOLDEN_SLOTS, HELDOUT_SLOTS, DEV_SLOTS):
+        forbidden_names |= {n.lower() for n in bank.name_bank}
+        forbidden_products |= {p.lower() for p in bank.product_bank}
+        forbidden_amounts |= {normalize_amount(x) for x in bank.amount_bank}
+
+    hw = load_handwritten()
+    if not hw:
+        pytest.skip("no handwritten calls")
+    for h in hw:
+        for turn in h.call.turns:
+            norm = normalize(turn.text)
+            for name in forbidden_names:
+                assert not re.search(rf"\b{re.escape(name)}\b", norm), (
+                    f"{h.call.call_id} turn {turn.idx}: uses forbidden name {name!r}"
+                )
+            for prod in forbidden_products:
+                assert prod not in norm, (
+                    f"{h.call.call_id} turn {turn.idx}: uses forbidden product {prod!r}"
+                )
