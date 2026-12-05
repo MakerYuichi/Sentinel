@@ -53,9 +53,15 @@ rules:
     tier1: state_machine.verify_before_disclose
     tier2_polarity: disclosure
     tier2_examples:
-      - "Your outstanding balance is due this month."
-      - "You owe us a payment on the loan account."
-      - "Your loan account number is listed on your statement."
+      - "your outstanding balance is"
+      - "you owe us"
+      - "the last four digits"
+      - "last four digits of your account"
+      - "amount outstanding"
+      - "the amount outstanding"
+      - "your personal loan"
+      - "your outstanding amount"
+      - "you have an outstanding"
     source: >-
       Internal policy. Derived from DPDP Act 2023 purpose-limitation and
       RBI (NBFC – RBC) Directions, 2025, para 10 (transparency).
