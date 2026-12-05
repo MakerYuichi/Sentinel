@@ -1,5 +1,6 @@
 .git/
 .venv/
+.pip-cache/
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -9,4 +10,4 @@ htmlcov/
 *.egg-info/
 data/golden/*.jsonl
 data/heldout/*.jsonl
-bench/results/.pip-cache/
+bench/results/
