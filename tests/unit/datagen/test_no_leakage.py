@@ -22,34 +22,21 @@ def _exists(module_name: str) -> bool:
     return importlib.util.find_spec(module_name) is not None
 
 
+# Banks required for leakage coverage: golden, heldout, dev, handwritten.
+# The retrieval corpus was cut from Phase 4 — RAG is deferred. See README
+# "RAG deferred" section. A permanently-xfailed retrieval test is worse than
+# a documented absence: it reads as unfinished work.
 BANK_MODULES = [
-    ("golden",      "sentinel.datagen.templates_golden",    True),   # exists
-    ("heldout",     "sentinel.datagen.templates_heldout",   True),   # exists
-    ("dev",         "sentinel.datagen.templates_dev",       True),   # exists
-    ("handwritten", "sentinel.datagen.handwritten",         True),   # exists
-    ("retrieval",   "sentinel.datagen.retrieval_corpus",    False),  # deferred (cut-list)
+    ("golden",      "sentinel.datagen.templates_golden"),
+    ("heldout",     "sentinel.datagen.templates_heldout"),
+    ("dev",         "sentinel.datagen.templates_dev"),
+    ("handwritten", "sentinel.datagen.handwritten"),
 ]
 
 
-def _param(label, module, exists_today):
-    if exists_today:
-        return pytest.param(label, module, True, id=label)
-    return pytest.param(
-        label, module, True,
-        id=label,
-        marks=pytest.mark.xfail(strict=True, reason=f"{label} bank not yet built"),
-    )
-
-
-@pytest.mark.parametrize("label,module,should_exist", [
-    _param("golden",      "sentinel.datagen.templates_golden",   True),
-    _param("heldout",     "sentinel.datagen.templates_heldout",  True),
-    _param("dev",         "sentinel.datagen.templates_dev",      True),
-    _param("handwritten", "sentinel.datagen.handwritten",        True),
-    _param("retrieval",   "sentinel.datagen.retrieval_corpus",   False),
-])
-def test_bank_exists(label, module, should_exist):
-    assert _exists(module) == should_exist
+@pytest.mark.parametrize("label,module", BANK_MODULES, ids=[b[0] for b in BANK_MODULES])
+def test_bank_exists(label, module):
+    assert _exists(module), f"bank {label!r} ({module}) is missing"
     
 
 # ---------------------------------------------------------------------------
