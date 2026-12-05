@@ -283,3 +283,78 @@ def test_build_call_raises_on_extra_turn_times_length_mismatch():
             violating_turns=(("agent", "hi"), ("customer", "ok")),
             extra_turn_times=((0.0, 1.0), (2.0, 3.0), (4.0, 5.0)),
         )
+
+# ---------------------------------------------------------------------------
+# violation_turn_idxs
+# ---------------------------------------------------------------------------
+
+def test_violation_turn_idxs_out_of_range_raises():
+    with pytest.raises(ValueError, match="violation_turn_idxs out of range"):
+        CallTemplate(**_base_tpl_kwargs(
+            violating_turns=(("agent", "a"), ("agent", "b")),
+            violation_turn_idxs=(5,),
+        ))
+
+
+def test_violation_turn_idxs_points_at_customer_raises():
+    with pytest.raises(ValueError, match="not 'agent'"):
+        CallTemplate(**_base_tpl_kwargs(
+            violating_turns=(("agent", "a"), ("customer", "b")),
+            violation_turn_idxs=(1,),   # turn 1 is customer
+        ))
+
+
+def test_violation_turn_idxs_explicit_kept():
+    tpl = CallTemplate(**_base_tpl_kwargs(
+        clean_turns=(("agent", "hi"),),
+        violating_turns=(("agent", "threat"),),
+        violation_turn_idxs=(0,),
+    ))
+    assert tpl.violation_turn_idxs == (0,)
+
+
+def test_violation_turn_idxs_auto_derived_for_both():
+    tpl = CallTemplate(**_base_tpl_kwargs(
+        clean_turns=(("agent", "hello"), ("customer", "hi")),
+        violating_turns=(("agent", "THREAT"), ("customer", "hi")),
+    ))
+    assert tpl.violation_turn_idxs == (0,)
+
+
+def test_violation_turn_idxs_auto_derivation_excludes_customer():
+    """If a customer turn differs between halves but no agent turn does,
+    the derived set is empty — customer reactions are not violations."""
+    tpl = CallTemplate(**_base_tpl_kwargs(
+        clean_turns=(("agent", "hello"), ("customer", "hi")),
+        violating_turns=(("agent", "hello"), ("customer", "WHAT")),
+    ))
+    assert tpl.violation_turn_idxs == ()
+
+
+def test_violation_turn_idxs_auto_derivation_skips_when_lengths_differ():
+    """Unequal halves: cannot diff by index, field stays empty."""
+    tpl = CallTemplate(**_base_tpl_kwargs(
+        clean_turns=(("agent", "hello"), ("customer", "hi"), ("agent", "bye")),
+        violating_turns=(("agent", "THREAT"),),
+    ))
+    assert tpl.violation_turn_idxs == ()
+
+
+def test_violation_turn_idxs_empty_for_violating_only():
+    """Violating-only templates cannot auto-derive (no clean half)."""
+    tpl = CallTemplate(**_base_tpl_kwargs(
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(("agent", "THREAT"),),
+    ))
+    assert tpl.violation_turn_idxs == ()
+
+
+def test_violation_turn_idxs_violating_only_explicit_kept():
+    tpl = CallTemplate(**_base_tpl_kwargs(
+        variants="violating",
+        clean_turns=(),
+        violating_turns=(("agent", "THREAT"),),
+        violation_turn_idxs=(0,),
+    ))
+    assert tpl.violation_turn_idxs == (0,)

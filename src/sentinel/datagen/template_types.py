@@ -108,6 +108,7 @@ class CallTemplate:
     per_turn_asr_conf: tuple[float, ...] = ()
     extra_turn_times: tuple[tuple[float, float], ...] = ()
     variants: Literal["both", "clean", "violating"] = "both"
+    violation_turn_idxs: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         # 1. variants literal check (defensive; type checker also catches)
@@ -219,6 +220,46 @@ class CallTemplate:
                     f"{self.template_id}: extra_turn_times length "
                     f"{len(self.extra_turn_times)} != {name}_turns length {n}"
                 )
+
+        # 8. violation_turn_idxs: the agent turns in violating_turns that
+        #    carry the violation. Used by Tier 2 calibration to label
+        #    positives per turn, not per call. Each index must point at an
+        #    AGENT turn in the violating half; a customer turn or a
+        #    rewording-neutral turn is not a violation carrier.
+        #
+        #    If set: validate range and speaker. If unset and the template
+        #    has both halves at equal length, derive automatically by
+        #    diffing clean vs. violating at each AGENT turn. If unset and
+        #    the halves are absent or unequal length, leave as () — the
+        #    calibration step will skip templates with no declared idxs,
+        #    and the report will list them so gaps are visible.
+        if self.violation_turn_idxs:
+            for i in self.violation_turn_idxs:
+                if i < 0 or i >= len(self.violating_turns):
+                    raise ValueError(
+                        f"{self.template_id}: violation_turn_idxs out of range "
+                        f"(index {i}, violating_turns has "
+                        f"{len(self.violating_turns)} turns)"
+                    )
+                speaker = self.violating_turns[i][0]
+                if speaker != "agent":
+                    raise ValueError(
+                        f"{self.template_id}: violation_turn_idxs[{i}] points "
+                        f"at speaker={speaker!r}, not 'agent'"
+                    )
+        elif (
+            self.variants == "both"
+            and len(self.clean_turns) == len(self.violating_turns)
+        ):
+            derived = tuple(
+                i
+                for i, (c, v) in enumerate(
+                    zip(self.clean_turns, self.violating_turns)
+                )
+                if c != v and v[0] == "agent"
+            )
+            # frozen dataclass: mutate via object.__setattr__
+            object.__setattr__(self, "violation_turn_idxs", derived)
 
 
 def _assign_timings(n_turns: int, rng: random.Random) -> list[tuple[float, float]]:
