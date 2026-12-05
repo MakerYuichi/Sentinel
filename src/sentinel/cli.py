@@ -81,7 +81,8 @@ def _run_one(call_payload: dict[str, Any],
              det_params: dict[str, Any],
              *,
              tier2_enabled: bool = True,
-             breaker: "CircuitBreaker | None" = None) -> tuple[Verdict, list[Any]]:
+             breaker: "CircuitBreaker | None" = None,
+             judge: "GroqJudge | None" = None) -> tuple[Verdict, list[Any]]:
     """Run Tier 1 (always) + Tier 2 (optional) + aggregate.
 
     Tier 2 is skipped on Rejected inputs — no Call to run it on.
@@ -115,6 +116,21 @@ def _run_one(call_payload: dict[str, Any],
         finally:
             if breaker is not None:
                 breaker.record(_time.perf_counter() - t2_start, failed=t2_failed)
+
+    if judge is not None:
+        from sentinel.findings import Finding
+        for jv in judge.evaluate(ing.call):
+            # A "safe" judge produces no finding. Violation/uncertain do.
+            if jv.status == "safe":
+                continue
+            findings.append(Finding(
+                rule_id=jv.rule_id or "JUDGE-INFO",
+                tier="tier3",
+                status=jv.status,
+                evidence=(),
+                confidence=1.0,
+                reason=jv.reason,
+            ))
 
     return aggregate(ing, findings), findings
 
@@ -336,6 +352,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="throughput block size; 0 disables")
     p.add_argument("--tier2", choices=("on", "off"), default="on",
                    help="run Tier 2 semantic detector (default: on)")
+    p.add_argument("--tier3", choices=("on", "off"), default="off",
+                   help="run Tier 3 Groq judge (default off; requires GROQ_API_KEY)")
     p.add_argument("--mode", choices=("sync", "async"), default="sync",
                    help="pipeline mode: sync (default) or async queue+workers")
     p.add_argument("--workers", type=int, default=2,
@@ -347,6 +365,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--store-path", default="sentinel.db",
                    help="SQLite store file (when --store sqlite)")
     args = p.parse_args(argv)
+    
+    judge = None
+    if args.tier3 == "on":
+        from sentinel.tier3.judge import GroqJudge
+        judge = GroqJudge()
 
     rules = load_rules(POLICY_PATH)
     _assert_no_detector_collision(rules)
