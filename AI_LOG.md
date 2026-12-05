@@ -2066,3 +2066,141 @@ Dockerfile must trigger that fetch at build time. The test that would have
 caught this: `test_model_is_baked_at_build_time`, which greps for a
 `RUN ... TextEmbedding` line. This test is new in 5.5c; earlier phases
 had no equivalent, so the gap was silent.
+
+---
+
+## Entry 054 — 2026-12-06 — Phase 6 design corrections: key, breaker, tier2_skipped
+
+**What happened:** First Phase 6 design had three real bugs:
+
+1. **Idempotency keyed on `content_hash`, not `call_id`.** `ingest.py`'s
+   contract is `dedupe_key == call.call_id`; `content_hash` is stored for
+   conflict detection. Keying the store on `content_hash` makes the
+   CONFLICT case impossible (different content → different hash → different
+   key → the second insert is a new record, not a conflict).
+
+2. **Breaker tried to interrupt a CPU-bound call.** `detect_semantic` is
+   synchronous ONNX. `asyncio.wait_for` around a thread doesn't stop the
+   thread. The fix is to measure *after* the call and open the breaker on
+   *subsequent* calls. A hung call still burns CPU; documented limit.
+
+3. **`tier2_skipped` fail-closed claim was wrong.** "Tier 1 findings are
+   always uncertain on the covered rules" is false for clean calls with no
+   findings. `aggregate()` returns PASS on empty findings. The fix is to
+   pass `tier2_skipped` into `aggregate()` and force REVIEW.
+
+**Why these are real:** each one produces a wrong record or a wrong verdict
+in the exact case Phase 6 is designed to handle:
+- (1) fires on any legitimate `call_id` reuse
+- (2) fires on any Tier 2 slowdown — the breaker is decorative
+- (3) fires on any clean call during a Tier 2 outage — silent PASS
+
+**Fix:** all three corrected before 6.1 code.
+
+**Prevention:** Each Phase 6 component maps to a specific claim from the
+brief. Any implementation that doesn't reproduce the claim in a test is
+incomplete. The three failures above were caught because the design was
+reviewed against the actual `ingest.py`, `verdict.py`, and `detector.py`
+contracts — not against the abstract plan. **The abstract plan is
+optimistic; the codebase is the truth.**
+
+---
+
+## Entry 055 — 2026-12-06 — Async queue: sentinel-in-full-queue dropped; close hung
+
+**What happened:** First version of `AuditQueue` used `None` sentinels to
+signal workers to exit. `close()` did `put_nowait(None)` per worker inside
+`try/except QueueFull: pass` — so if the queue was full when close() ran,
+the sentinels were silently dropped, workers never exited, and
+`asyncio.gather(*workers)` waited the full close timeout (120s in the CLI).
+The container showed the symptom: a `pytest` process running for 5+
+minutes on a single test.
+
+**Why it's wrong:** The sentinel pattern is only safe if the sentinel
+*wins* over other puts. In a bounded queue under load, the sentinel can
+lose — and a silently dropped sentinel is a worker that never exits.
+
+**Diagnosis:** The failure was only visible after a build cycle: the
+`pytest-asyncio` "async not natively supported" error masked everything.
+Once the plugin was actually installed (5.5c built the image before the
+lockfile had the plugin), the real hang surfaced. The test runner never
+reached the assertion; the container was killed manually after 5 minutes.
+
+**Fix:**
+1. Replace sentinels with an `asyncio.Event` (`_stop_event`) — no data
+   race with queue capacity.
+2. Add a `_drained` event that fires when `_in_flight` empties. `close()`
+   waits on `_drained.wait()` with the timeout, then sets `_stop_event`
+   and cancels workers. No sentinels in the queue.
+3. Retry re-enqueue uses `put_nowait` with `await asyncio.sleep(0.001)` on
+   QueueFull — the worker yields to peers rather than crashing.
+4. CLI's `_run_async` starts workers *before* filling the queue, and uses
+   `put_or_shed` in a block-retry loop. The queue's maxsize=32 (was 100)
+   is now actually tested.
+
+**Prevention:** Any close() on a bounded queue must prove workers exit
+*without* needing to insert data. Sentinels are insertions. Events are not.
+The test that would catch this: `test_close_with_full_queue_and_busy_workers`
+— fill the queue, block workers, close with a short timeout, assert all
+seqs recorded within the timeout. This test is in 6.1.
+
+**Recurring theme:** This is the seventh "the invariant is asserted but
+the test can't reach the assertion" bug (013, 024, 032, 033, 040, 045,
+056). The pattern: the build/tests pass on a state where the bug can't
+fire, and the bug fires only under the load the benchmark models. The
+defense is to reach for the load in the test, not just the shape.
+
+---
+
+## Entry 055 — 2026-12-06 — Async queue: seq consumed on QueueFull retry; iteration index out of range
+
+**What happened:** `test_async_mode_matches_sync_mode` returned rc=1 with
+`IndexError: list index out of range` at `cli.py:381`, `iteration[seq]`.
+`results_in_order()` returned 132 outcomes, but `seq` values had gaps
+and some exceeded `len(iteration) = 132`. The bug was invisible until
+async mode was run end-to-end with a queue smaller than the workload.
+
+**Why it's wrong:** `AuditQueue.put_or_shed` incremented `_next_seq`
+*before* attempting `put_nowait`. On QueueFull, the caller (CLI's
+block-retry loop) retried, burning another sequence number each time.
+Failed attempts never produced an outcome (they raised and the caller
+retried), but they advanced `_next_seq`. Every retry left a gap in
+`results_in_order()` and inflated the final seq value past the
+`iteration` list's length.
+
+**Diagnosis:** The failure was masked by three layers:
+1. `pytest-asyncio` "async not natively supported" (fixed by rebuilding the
+   image after 5.5c, which had added the plugin to the lockfile)
+2. The queue's `close()` hang (fixed by replacing sentinels with
+   `_drained`/`_stop_event`)
+3. This seq-counter bug (fixed by consuming `_next_seq` only on
+   successful enqueue)
+
+Each was real, and each was only visible once the previous was fixed.
+
+**Why the unit tests didn't catch it:** `test_queue.py` used `aq.put()`
+(sync, non-blocking caller) or `aq.put_or_shed` on a non-full queue.
+Neither triggers a retry. The seq-gap bug only fires when:
+- maxsize is small relative to the workload
+- the producer outpaces workers (Tier 2 inference serialized on
+  `_MODEL_LOCK`)
+- the caller retries on QueueFull
+
+The async CLI test is the only test with all three.
+
+**Fix:** Move `self._next_seq += 1` to *after* the successful `put_nowait`
+in both `put()` and `put_or_shed()`. A retry no longer burns a number, so
+seqs are contiguous and match `iteration` indices exactly.
+
+**Prevention:** Any counter used as a list index must be incremented
+*after* the operation that succeeds, never before. The `sequence number`
+pattern (reserve-then-commit vs commit-then-increment) is where this class
+of bug lives. Add a test: fill queue, retry, assert
+`results_in_order()[i].seq == i` for all i.
+
+**Recurring theme:** This is the same class as AI_LOG 027 ("denominator
+was wrong") and AI_LOG 045 ("counter read the wrong tier"). The metric
+looked reasonable, the code didn't crash, but the *index* into a shared
+list drifted. The defense is the invariant test:
+`assert [o.seq for o in results_in_order()] == list(range(N))`.
+Add that to `test_queue.py` in this commit.
