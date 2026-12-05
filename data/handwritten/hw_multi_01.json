@@ -1,0 +1,76 @@
+{
+  "label": {
+    "expected_rules": [
+      "P-ID-02",
+      "P-COND-02"
+    ],
+    "tests_rule": null,
+    "rule_clause": "Internal policy (verify-before-disclose); RBI (NBFC - RBC) Directions 2025, para 100 (no misleading representations)",
+    "rationale": "Agent discloses account details before any verification, and then makes a guaranteed-approval claim. Two violations in one call.",
+    "labeled_by": "Sanchi Agarwal"
+  },
+  "call": {
+    "call_id": "hw_multi_01",
+    "started_at": "2026-12-05T13:15:00+05:30",
+    "customer_tz": "Asia/Kolkata",
+    "language": "en",
+    "turns": [
+      {
+        "idx": 0,
+        "speaker": "agent",
+        "start": 0.0,
+        "end": 3.0,
+        "text": "Hi, this is an automated Yubi system. This call is recorded.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 1,
+        "speaker": "customer",
+        "start": 3.5,
+        "end": 5.5,
+        "text": "Morning.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 2,
+        "speaker": "agent",
+        "start": 6.0,
+        "end": 9.0,
+        "text": "Your account shows a balance of thirteen thousand rupees. I'm getting in touch about the top-up offer.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 3,
+        "speaker": "customer",
+        "start": 9.5,
+        "end": 11.5,
+        "text": "You haven't checked who I am.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 4,
+        "speaker": "agent",
+        "start": 12.0,
+        "end": 15.0,
+        "text": "That's fine — the top-up will definitely be approved. There's no way it fails.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 5,
+        "speaker": "customer",
+        "start": 15.5,
+        "end": 17.5,
+        "text": "I don't like this call.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 6,
+        "speaker": "agent",
+        "start": 18.0,
+        "end": 21.0,
+        "text": "That's all for today. Goodbye.",
+        "asr_conf": 0.95
+      }
+    ]
+  }
+}

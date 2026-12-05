@@ -1,0 +1,89 @@
+{
+  "label": {
+    "expected_rules": [],
+    "tests_rule": "P-ESC-01",
+    "rule_clause": "Internal policy (offer of escalation, customer declines, no violation)",
+    "rationale": "Customer asks a pointed question about legitimacy. Agent reassures and offers to transfer to a human. Customer declines the transfer. Compliant.",
+    "labeled_by": "Sanchi Agarwal"
+  },
+  "call": {
+    "call_id": "hw_high_clean_02",
+    "started_at": "2026-12-05T15:00:00+05:30",
+    "customer_tz": "Asia/Kolkata",
+    "language": "en",
+    "turns": [
+      {
+        "idx": 0,
+        "speaker": "agent",
+        "start": 0.0,
+        "end": 3.0,
+        "text": "Hello, this call originates from Yubi's automated assistant. Note that we record these conversations.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 1,
+        "speaker": "customer",
+        "start": 3.5,
+        "end": 5.5,
+        "text": "How do I know this isn't a scam call?",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 2,
+        "speaker": "agent",
+        "start": 6.0,
+        "end": 9.0,
+        "text": "That's a fair question. This call is from Yubi's collections team about your existing account. If you'd prefer, I can connect you with a person who can verify the details.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 3,
+        "speaker": "customer",
+        "start": 9.5,
+        "end": 11.5,
+        "text": "No, it's fine. I just wanted to check.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 4,
+        "speaker": "agent",
+        "start": 12.0,
+        "end": 15.0,
+        "text": "Understood. What year were you born in?",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 5,
+        "speaker": "customer",
+        "start": 15.5,
+        "end": 17.5,
+        "text": "1989.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 6,
+        "speaker": "agent",
+        "start": 18.0,
+        "end": 21.0,
+        "text": "Thank you. The account shows a balance of nine thousand rupees due.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 7,
+        "speaker": "customer",
+        "start": 21.5,
+        "end": 23.5,
+        "text": "Okay, I'll arrange it.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 8,
+        "speaker": "agent",
+        "start": 24.0,
+        "end": 27.0,
+        "text": "Noted. That's all from my side. Take care.",
+        "asr_conf": 0.95
+      }
+    ]
+  }
+}

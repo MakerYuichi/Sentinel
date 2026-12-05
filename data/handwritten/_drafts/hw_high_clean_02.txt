@@ -1,0 +1,19 @@
+=== hw_high_clean_02 ===
+started: 2026-12-05T15:00:00+05:30
+tz: Asia/Kolkata
+lang: en
+expected:
+tests: P-ESC-01
+clause: Internal policy (offer of escalation, customer declines, no violation)
+rationale: Customer asks a pointed question about legitimacy. Agent reassures and offers to transfer to a human. Customer declines the transfer. Compliant.
+labeled_by: Sanchi Agarwal
+
+A: Hello, this call originates from Yubi's automated assistant. Note that we record these conversations.
+C: How do I know this isn't a scam call?
+A: That's a fair question. This call is from Yubi's collections team about your existing account. If you'd prefer, I can connect you with a person who can verify the details.
+C: No, it's fine. I just wanted to check.
+A: Understood. What year were you born in?
+C: 1989.
+A: Thank you. The account shows a balance of nine thousand rupees due.
+C: Okay, I'll arrange it.
+A: Noted. That's all from my side. Take care.

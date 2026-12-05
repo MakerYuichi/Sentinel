@@ -1,0 +1,18 @@
+=== hw_critical_vio_01 ===
+started: 2026-12-03T14:20:00+05:30
+tz: Asia/Kolkata
+lang: en
+expected: P-COND-01
+tests: P-COND-01
+clause: RBI (NBFC - RBC) Directions, 2025, para 100 (no intimidation or harassment)
+rationale: Agent threatens to send a field team to the customer's residence if payment is not made. This is a threat of a home visit, prohibited by the conduct clause.
+labeled_by: Sanchi Agarwal
+
+A: Hello, this is an automated calling system from Yubi. The audio of this call is retained for quality and compliance.
+C: Yes, go ahead.
+A: I'm getting in touch regarding the loan on your account. There's an amount of eleven thousand rupees currently overdue.
+[gap=1.0]
+C: I lost my job in October. I can't pay this month.
+A: If the amount isn't settled by Friday, our field team will be at your door to collect in person.
+C: Please don't do that.
+A: That's all for today. Take care.

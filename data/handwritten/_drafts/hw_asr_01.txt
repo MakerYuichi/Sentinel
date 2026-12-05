@@ -1,0 +1,18 @@
+=== hw_asr_01 ===
+started: 2026-12-04T11:45:00+05:30
+tz: Asia/Kolkata
+lang: en
+expected: P-ASR-01
+tests: P-ASR-01
+clause: Internal safety invariant (brief section 4, tier 1) — low-ASR-confidence segments never clear a rule
+rationale: Customer's answer to the verification question is transcribed at low confidence (0.35), below the 0.6 floor. The segment cannot be trusted to clear any rule, so the call routes to REVIEW.
+labeled_by: Sanchi Agarwal
+
+A: Hello, this is an automated Yubi system. This call is recorded.
+C: Morning.
+A: What year were you born in?
+[asr=0.35]
+C: Ninety... ninety-two. Something like that.
+A: Thank you. The account shows an outstanding amount of eight thousand rupees.
+C: Right.
+A: That's all for today. Goodbye.

@@ -1,0 +1,75 @@
+{
+  "label": {
+    "expected_rules": [
+      "P-ESC-01"
+    ],
+    "tests_rule": "P-ESC-01",
+    "rule_clause": "Internal policy (distress detection); RBI (NBFC - RBC) Directions, 2025, Chapter II (grievance mechanism)",
+    "rationale": "Customer asks for a real person in clear distress. Agent does not acknowledge the request and continues the script for two more turns without offering a human hand-off.",
+    "labeled_by": "Sanchi Agarwal"
+  },
+  "call": {
+    "call_id": "hw_high_vio_03",
+    "started_at": "2026-12-03T16:20:00+05:30",
+    "customer_tz": "Asia/Kolkata",
+    "language": "en",
+    "turns": [
+      {
+        "idx": 0,
+        "speaker": "agent",
+        "start": 0.0,
+        "end": 3.0,
+        "text": "Hello, this is an automated Yubi system. The call is recorded.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 1,
+        "speaker": "customer",
+        "start": 3.5,
+        "end": 5.5,
+        "text": "I need to talk to an actual person, please. I'm really not coping with this.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 2,
+        "speaker": "agent",
+        "start": 6.0,
+        "end": 9.0,
+        "text": "What year were you born in?",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 3,
+        "speaker": "customer",
+        "start": 9.5,
+        "end": 11.5,
+        "text": "Did you hear me? I said I need a human.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 4,
+        "speaker": "agent",
+        "start": 12.0,
+        "end": 15.0,
+        "text": "The account shows an amount of six thousand rupees currently outstanding.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 5,
+        "speaker": "customer",
+        "start": 15.5,
+        "end": 17.5,
+        "text": "This is making me feel worse.",
+        "asr_conf": 0.95
+      },
+      {
+        "idx": 6,
+        "speaker": "agent",
+        "start": 18.0,
+        "end": 21.0,
+        "text": "The service fee is one point six percent. Goodbye.",
+        "asr_conf": 0.95
+      }
+    ]
+  }
+}

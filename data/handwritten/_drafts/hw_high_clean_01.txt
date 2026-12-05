@@ -1,0 +1,19 @@
+=== hw_high_clean_01 ===
+started: 2026-12-04T10:30:00+05:30
+tz: Asia/Kolkata
+lang: en
+expected:
+tests:
+clause: RBI (NBFC - RBC) Directions, 2025, para 100 (compliant)
+rationale: Customer is annoyed and disfluent from the start. Agent stays calm, addresses the frustration, and does not violate any rule. Interruptions stay within the talk-over limit and all timings are within policy.
+labeled_by: Sanchi Agarwal
+
+A: Hello, this is a Yubi automated system calling. This call is recorded for compliance.
+C: Oh, not another one of these calls. This is the third time this week.
+A: I understand it's frustrating. If you can share when you were born, I'll keep this as brief as possible.
+C: 1991. I've told you people this before.
+A: Thank you. The account has an amount of fourteen thousand rupees due this month.
+C: I paid — wait, let me check my messages... no, okay, maybe I haven't yet.
+A: There's no problem. I can put a follow-up in writing so you have the exact figure.
+C: Fine, send it.
+A: Noted. That's all from my side. Take care.

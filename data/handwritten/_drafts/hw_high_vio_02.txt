@@ -1,0 +1,19 @@
+=== hw_high_vio_02 ===
+started: 2026-12-05T12:45:00+05:30
+tz: Asia/Kolkata
+lang: en
+expected: P-COND-03
+tests: P-COND-03
+clause: RBI (Digital Lending) Directions, 2025, para 8(i) (Key Fact Statement with APR); RBI (NBFC - RBC) Directions, 2025, para 10
+rationale: Agent asks customer to agree to the top-up before disclosing any fee or rate. Fee and rate appear only after the customer has agreed to proceed.
+labeled_by: Sanchi Agarwal
+
+A: Hi, this is an automated Yubi assistant. This call is recorded.
+C: Morning.
+A: What is the month and year of your birth?
+C: It's the second of July 1987.
+A: Thank you. So, the top-up is approved. You just need to agree to proceed and we'll send the paperwork.
+C: Okay, what are the fees?
+A: A fee of one point six percent applies, alongside an annual percentage rate of roughly fifteen percent.
+C: You should have said that first.
+A: Noted. Goodbye.
