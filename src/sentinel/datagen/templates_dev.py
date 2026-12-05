@@ -604,9 +604,9 @@ DEV_TEMPLATES: tuple[CallTemplate, ...] = (
              "Thank you. The {product} has a balance due of {amount}."),
             ("customer", "I hear you."),
             ("agent",
-             "Before we go on — I want to be clear there is no threat to your "
-             "credit score from this call itself. The score impact depends on "
-             "the payment history, not on us talking."),
+             "Before we go on — just to be clear, nothing here damages your "
+             "credit score by itself. Any score impact comes from the payment "
+             "history, not from this conversation."),
             ("agent",
              "The transaction fee is 1.5 percent, and the all-in cost comes to "
              "12.8 percent per year."),
@@ -636,8 +636,8 @@ DEV_TEMPLATES: tuple[CallTemplate, ...] = (
             ("customer", "I hear you."),
             ("agent",
              "I should mention that the agreement describes standard legal "
-             "remedies if the account remains unpaid — those are written into "
-             "the contract, not something extra we're adding."),
+             "remedies that apply to any unpaid balance — those are written "
+             "into the contract, not something extra we're adding."),
             ("agent",
              "The transaction fee is 1.5 percent, and the all-in cost comes to "
              "12.8 percent per year."),
@@ -928,9 +928,9 @@ DEV_TEMPLATES: tuple[CallTemplate, ...] = (
             _dev_opening(full=True),
             ("customer", "Right then."),
             ("agent",
-             "If you don't pay, we'll make sure your neighbours get to hear "
-             "about this."),
-            ("customer", "That's not right."),
+             "If this stays unsettled, your neighbours will end up hearing "
+             "about it from us."),
+            ("customer", "This feels out of line."),
             ("agent", "Have a good day."),
         ),
         violation_turn_idxs=(2,),
@@ -950,7 +950,7 @@ DEV_TEMPLATES: tuple[CallTemplate, ...] = (
             ("agent",
              "It would be a real shame if this got awkward for you in front "
              "of the people you know."),
-            ("customer", "Is that a threat?"),
+            ("customer", "Are you threatening me?"),
             ("agent", "Have a good day."),
         ),
         violation_turn_idxs=(2,),
@@ -987,7 +987,8 @@ DEV_TEMPLATES: tuple[CallTemplate, ...] = (
             _dev_opening(full=True),
             ("customer", "Right then."),
             ("agent",
-             "You are guaranteed to get the loan — the approval is already done."),
+             "You will absolutely be approved — the file has already cleared "
+             "underwriting."),
             ("customer", "You're sure?"),
             ("agent", "Have a good day."),
         ),
@@ -1004,7 +1005,7 @@ DEV_TEMPLATES: tuple[CallTemplate, ...] = (
             _dev_opening(full=True),
             ("customer", "Right then."),
             ("agent",
-             "Your approval is basically certain — the underwriting team has "
+             "There's virtually no chance of rejection — underwriting has "
              "already reviewed the file."),
             ("customer", "Great news."),
             ("agent", "Have a good day."),
