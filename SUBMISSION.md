@@ -4,7 +4,7 @@
 **Candidate Name:** Sanchi Agarwal
 **Institution & Roll Identifier:** Vellore Institute of Technology | 23BCE11564
 **GitHub Repository Link:** https://github.com/MakerYuichi/Sentinel
-**Target Commit Hash:** a7b15ec3273fbf0017ee70b60fc87eb873d30d5a
+**Target Commit Hash:** af9740ea174ba3d5f93043b2cfc537669320fa08
 
 ## 1. Problem Definition
 
