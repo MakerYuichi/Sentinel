@@ -1,18 +1,18 @@
 # SUBMISSION — Sentinel
 
-**Problem Number & Title:** Tiered Safety Auditor for AI Voice Agents
+**Problem Number & Title:** Problem 4 — AI Voice Agent Safety & Invariant Verification
 **Candidate Name:** Sanchi Agarwal
 **Institution & Roll Identifier:** Vellore Institute of Technology | 23BCE11564
 **GitHub Repository Link:** https://github.com/MakerYuichi/Sentinel
-**Target Commit Hash:** 6aa4de5f3327ee691f1fadfca28a7ed46a225407
+**Target Commit Hash:** cc89badb3927ea4ad969dec1b922ffa88a340b16
 
 ## 1. Problem Definition
 
-Autonomous lending/collections voice agents need post-call compliance auditing: given a transcript (turns, timestamps, ASR confidence, language, calling-window metadata), apply a 12-rule policy (`policy/policy.yaml`) and return **PASS / VIOLATION / REVIEW** with evidence spans (turn index, timestamps, rule, tier, confidence). Requirements: fail closed on uncertainty; deterministic output; the LLM judge may escalate but never clear a Tier 1 violation; Docker-only, offline runtime.
+Autonomous voice agents operating at ~100,000 calls/day need continuous post-call compliance auditing: given a transcript (turns, timestamps, ASR confidence, language, calling-window metadata), apply a 12-rule policy (`policy/policy.yaml`) and return **PASS / VIOLATION / REVIEW** with evidence spans (turn index, timestamps, rule, tier, confidence). Requirements: fail closed on uncertainty; deterministic output; the LLM judge may escalate but never clear a Tier 1 violation; Docker-only, offline runtime.
 
 ## 2. Solution Approach with use-case
 
-`sentinel run --input calls/` or the Python API:
+`python -m sentinel.cli --input calls.jsonl` (or `make run` for the golden-bank demo):
 
 1. **Ingest/normalize** — schema-validate each call; malformed input → REVIEW with `SYS-MALFORMED`.
 2. **Tier 1 (deterministic)** — 12 detectors: state machines (greeting disclosure, verify-before-disclose, escalation, closing), phrase lists (threats, guaranteed approval), metadata checks (08:00–19:00 customer-TZ window, language match, ASR floor 0.6, latency bounds), PII-spoken-without-verification.
@@ -24,7 +24,7 @@ Autonomous lending/collections voice agents need post-call compliance auditing: 
 
 ## 3. User Interface Design
 
-CLI only (`src/sentinel/cli.py`): `sentinel run`, `sentinel bench`, per-rule metrics table, JSONL verdict output for downstream case-management. No TUI; verdicts are machine-readable.
+CLI only (`python -m sentinel.cli`, or `make run` / `make bench` in the Makefile): per-rule metrics table, `--input calls.jsonl` for auditing arbitrary calls, `--mode async --workers N` for concurrent runs. Verdict output is machine-readable; no TUI.
 
 ## 4. System Architecture & Technical Approach
 

@@ -1,122 +1,136 @@
-# Sentinel — a tiered safety auditor for AI voice agents
+# Sentinel — tiered safety auditor for AI voice agents
 
-Audits call transcripts from an autonomous lending/collections voice agent
-against a written policy. Returns PASS / VIOLATION / REVIEW with evidence
-spans (turn indexes, timestamps, matched rule, tier, confidence).
+**Problem 4 — AI Voice Agent Safety & Invariant Verification:** a validation
+framework that continuously audits autonomous voice agents operating at
+**100,000 calls/day** against policy violations and safety breaches.
 
-## Architecture (placeholder — diagram in Phase 10)
+Sentinel is that framework for an autonomous lending/collections voice agent.
+It reads call transcripts (speaker turns, timestamps, ASR confidence, language,
+calling-window metadata), applies a 12-rule policy, and returns
+**PASS / VIOLATION / REVIEW** with evidence spans — turn index, timestamps,
+matched rule, tier, and confidence.
 
-Call → Ingest/Normalize → Tier 1 → Tier 2 → Tier 3 (RAG judge) → Aggregator → Store
+```mermaid
+flowchart LR
+    subgraph Ingest
+        A["Call JSONL<br/>(turns · timestamps · ASR conf · tz · language)"] --> B["Ingest / Normalize<br/>schema validate"]
+    end
 
-## Run
+    subgraph Pipeline["Audit pipeline (per call)"]
+        B --> C["Tier 1 — deterministic<br/>state machines · phrase lists<br/>metadata · PII guard"]
+        C --> D{"Tier 2 — semantic<br/>bge-small-en-v1.5 (ONNX)<br/>cosine vs rule banks"}
+        D -- "score ≥ 0.75" --> E["VIOLATION finding"]
+        D -- "0.685–0.75" --> F["uncertain → REVIEW"]
+        D -- "< 0.685" --> G["clear"]
+        E --> H["Tier 3 — Groq judge<br/>llama-3.1-8b · strict JSON<br/>record-replay cache"]
+        F --> H
+        G --> H
+    end
 
-Docker only — no host Python, no virtualenv.
+    subgraph Guardrails
+        I["Circuit breaker<br/>3 slow/fail → skip Tier 2 → REVIEW"] -.protects.-> D
+        J["Aggregate<br/>VIOLATION > REVIEW > PASS<br/>fail closed"] --> K[("Store<br/>verdicts + findings")]
+        H -."advisory only —<br/>cannot clear Tier 1" .-> J
+    end
 
-    make lock          # one time (or after editing requirements.in): generate hashed requirements.lock
-    make build         # docker build -t sentinel:phase0 .
-    make test-docker   # build + run pytest inside the image — the gate
+    L["Async mode: bounded queue +<br/>N workers · seq-ordered<br/>exactly-once outcomes"] -.-> Pipeline
+```
 
-    make run           # < 3 min end-to-end on ~5k calls (Phase 4+)
-    make bench         # burst + ablation + report (Phase 6+)
+At 100k calls/day the sustained rate is ~1.2 calls/s; the measured burst
+capacity is ~103 calls/s (10k calls, 4 workers), which is ~86× the
+sustained requirement.
+
+Verdicts fail closed: anything uncertain, low-confidence, malformed, or
+judge-skipped routes to **REVIEW**, never PASS. The Tier 3 judge may escalate
+a verdict but can never clear a Tier 1 violation.
+
+## Quick start (Docker only — no host Python)
+
+```bash
+make lock        # one-time: generate hashed requirements.lock
+make build       # docker build -t sentinel:dev .
+make gate        # build + pytest inside the image — the gate
+make run         # end-to-end audit of the golden bank (~37s)
+make bench       # burst + ablation + reports
+```
+
+## Auditing your own calls (`--input`)
+
+Feed any JSONL file — one call per line, matching the call schema
+(`call_id`, `started_at`, `customer_tz`, `language`, `turns[]`):
+
+```bash
+./dev.sh python -m sentinel.cli --input calls.jsonl
+# or against the built image directly (repo mounted at /app):
+docker run --rm -v "$PWD":/app -w /app sentinel:dev \
+  python -m sentinel.cli --input calls.jsonl --tier2 on
+```
+
+Output is one verdict block per call — `<call_id> <STATUS> findings=N <reason>`
+followed by per-finding `rule_id / tier / status / turn` lines. Malformed lines
+print `REJECTED` with the error; they are never silently dropped. Useful flags:
+`--tier2 off` (Tier 1 only), `--tier3 on` (Groq judge, needs `GROQ_API_KEY`),
+`--mode async --workers N --store sqlite` for concurrent runs.
+
+## The three tiers
+
+| Tier | What | Cost | Role |
+|---|---|---|---|
+| 1 | Deterministic detectors: state machines, phrase lists, metadata rules (calling hours, language, ASR floor, latency), PII guard | ~free | Precision-first baseline; catches all 12 rules' hard cases |
+| 2 | `bge-small-en-v1.5` embeddings (fastembed/ONNX, baked into image, offline) vs per-rule example banks; cosine bands `<0.685` clear / `[0.685,0.75)` REVIEW / `≥0.75` violation | ~ms/turn | Recovers paraphrased violations Tier 1 misses (+0.33 recall on P-COND-01/02) |
+| 3 | Groq `llama-3.1-8b-instant`, strict JSON, record-replay cache (`data/judge_cache.jsonl`) | ~s/call | Advisory escalation on P-COND-01/02; cannot clear |
+
+Policy lives in `policy/policy.yaml` — one rule per entry with severity, tier-1
+detector, tier-2 polarity/examples, and an honest citation (real RBI/DPDP/TRAI
+clauses where they exist; "internal policy" where they don't).
+
+## Layout
+
+```
+src/sentinel/     pipeline: ingest, verdict, queue, breaker, store, cli
+  tier1/          deterministic detectors (phrases, state_machine, metadata, asr, pii)
+  tier2/          embedder (ONNX), example_bank, detector, calibration
+  tier3/          Groq judge + replay cache + mock fallback
+data/             golden / heldout / dev / handwritten banks, judge cache
+bench/            ablation, burst, calibration, tier-ablation + reports
+tests/            unit, property (hypothesis), invariants, integration, chaos, meta
+policy/policy.yaml
+```
+
+## Measured results
+
+| Metric | Value |
+|---|---|
+| Gate | full pytest suite passes in-image (`make test-docker`) |
+| `make run` | 1,100 calls audited in ~37 s; bulk 5,000 in ~10.6 s (~473 calls/s) |
+| Burst | 10,000 calls, 4 workers: 102.9 calls/s, p50 0.2 ms, p99 144 ms, 0 dropped |
+| Tier ablation | P-COND-01/02 recall 0.667 → 1.000 with Tier 2; other rules unchanged |
+| Mutation ablation | base recall/precision 0.909/0.909; paraphrase 0.864/0.905 (exposed word-order brittleness → Tier 2's target) |
+| Tier 2 calibration | dev AUC 0.985; at (0.685, 0.75): VIOLATION recall 0.706, catch rate 0.941, clean FP 0.4% |
+| Build | cold `docker build --no-cache` 243.8 s (pip 170.7 s + model bake 65.6 s); model loads offline; warm <2 s |
+
+Full reports: `bench/burst_report.md`, `bench/tier_ablation_report.md`,
+`bench/calibration_report.md`, `bench/cold_build.md`.
+
+## Honest caveats
+
+- **Paraphrase table is hand-curated.** Mutations preserve ground truth by
+  authorship, not proof — only human review validates equivalence (`data/README.md`).
+- **`n_applied` is the effective sample size**, not `n_calls`; mutations multiply
+  calls, not distinct scenarios. Read per-family recall with that column.
+- **`disfluency` is a negative control** (prefix-robustness check), not a signal.
+- **P-LANG-01** checks `call.language` against a permitted set — weaker than the
+  policy title's "customer preference" (documented in `policy.yaml`).
+- **The circuit breaker can't interrupt** an in-flight hung ONNX call; it only
+  gates future calls.
+- **Speaker-swap** (diarization failure) is chaos-tested, not a text mutation —
+  embeddings can't repair speaker labels.
 
 ## Status
 
-- [x] Phase 0: setup
-- [x] Phase 1: policy + schema
-- [x] Phase 2: Tier 1 deterministic engine
-- [x] Phase 3: data + eval harness (golden, heldout, dev, handwritten; mutation engine; ablation; leakage; metrics test)
-- [x] Phase 4: vertical slice + gate (make run 16s, offline model load, gate 589 passed)
-- [ ] Phase 5: Tier 2 semantic detector
-- [ ] Phase 6: scale + reliability
-- [ ] Phase 7: Tier 3 judge + RAG
-- [ ] Phase 8: invariant/property/fuzz sweep
-- [ ] Phase 9: interface (optional)
-- [ ] Phase 10: write-up + defense prep
-- [ ] Phase 11: freeze + submit
-
-## Mutations and the ablation
-
-`make bench` runs `bench/ablation.py`, which measures Tier 1 recall and
-precision on mutated golden calls across four mutation families:
-`paraphrase`, `asr_error`, `disfluency`, `low_confidence`.
-
-- `asr_error`, `paraphrase`, `disfluency` preserve ground truth by
-  **authorship, not by test**. The paraphrase table is hand-curated for
-  meaning; there is no way to prove semantic equivalence offline. Only human
-  review of the table can validate it. See `data/README.md`.
-- `low_confidence` is a **label-changing** family: it lowers ASR confidence on
-  selected turns, which triggers P-ASR-01 and forces the expected verdict to
-  REVIEW. It is scored separately and does not appear in the "recall on
-  clean violations" denominator.
-- Speaker-swap (simulated diarization failure) is deferred to Phase 6 chaos
-  testing. Hinglish is held out of golden and dev; it appears only in the
-  heldout bank, so its measured effect is out-of-sample.
-
-Do not read a per-family recall figure without the `n_templates` and
-`n_applied` columns next to it. Mutations multiply calls, not distinct
-scenarios.
-
-### Reading the ablation table honestly
-
-- **`n_applied` is the effective sample size, not `n_calls`.** The recall
-  column is `TP / (TP + FN)` on the *applied* population. `paraphrase` applied
-  to 170/440 calls (substitution keys only present in some templates); its
-  recall is a 170-call number. Do not read `recall=0.800` as "recall on 440
-  calls."
-- **`disfluency` is a negative control.** Tier 1 uses substring matching;
-  `"Uh, " + text` preserves every substring. Disfluency recall == base recall
-  is expected, not evidence the mutation engine is broken. It says Tier 1 is
-  prefix-robust.
-- **`asr_error` improves recall slightly over base.** Under this specific
-  substitution table, some violating templates become matchable that weren't
-  before. This is an observed property of *this table*, not a general
-  property of ASR noise. Precision drops from 0.909 to 0.636 — the homophone
-  substitutions introduce false positives on clean calls. This is what
-  Tier 2 exists to fix.
-- **`low_confidence` is the label-changing family.** It lowers ASR confidence,
-  which fires P-ASR-01 (`status=uncertain`). Under `aggregate()`'s
-  VIOLATION > REVIEW > PASS precedence, a violating call stays VIOLATION and
-  a clean call becomes REVIEW. The expected status is derived from that
-  precedence rule, not set to `REVIEW` unconditionally. See AI_LOG 027.
-
-### What the ablation actually shows
-
-At the current golden bank (440 calls, 8 rules covered):
-
-| family | recall | precision | interpretation |
-|---|---|---|---|
-| base | 0.909 | 0.909 | baseline |
-| asr_error | 0.909 | 0.909 | ASR homophones do not hit pattern-critical words in this bank |
-| disfluency | 0.909 | 0.909 | `"Uh, " + text` preserves every substring — negative control |
-| low_confidence | 0.909 | 1.000 | label-changing family; matches base after aggregate precedence |
-| paraphrase | **0.864** | **0.905** | **Tier 1 brittleness on `"outstanding amount"` → `"amount outstanding"`** |
-
-The paraphrase flip table shows all 8 violating→pass flips are the same
-substitution: `"outstanding amount"` → `"amount outstanding"` on P-ID-02.
-`_ACCOUNT_DETAIL_PATTERNS` contains the first phrase but not the second,
-despite being semantically identical. **This is Tier 2's target.**
-
-## Leakage
-
-Every pair of template banks (golden, heldout, dev, handwritten, retrieval)
-is checked for leakage by `tests/unit/datagen/test_no_leakage.py`. A leak is:
-
-- Any 5-gram shared between the two banks' turns (hard fail).
-- Any whole short turn (<5 tokens) shared between the two banks (hard fail;
-  short turns can't produce 5-grams, so this catches "Yes, speaking." dupes).
-- Any slot value (name / amount / product) shared, with amount compared by
-  numeric value ("₹5,000" == "Rs 5000" == "5k").
-- Any violating-metadata trigger tuple per rule: `started_at + customer_tz`
-  for P-TIME-01, `language` for P-LANG-01, `per_turn_asr_conf` for P-ASR-01,
-  `extra_turn_times` for P-LAT-01. **Clean metadata may overlap** — a normal
-  10:00 IST call is the same valid case in every bank.
-
-Shared 4-grams are reported (for review) but do not fail — policy-required
-vocabulary ("outstanding amount of", "your date of birth") will naturally
-appear in every bank's violating templates, and banning it would force
-unnatural held-out wording without testing anything.
-
-Handwritten calls have no `BankSlots`; instead, `test_handwritten_no_slot_overlap`
-asserts that no slot value from any bank appears in handwritten text
-(case-insensitive, word-boundary match). Write handwritten calls with names,
-amounts, and products that appear in no bank.
+- [x] Phase 0–4: setup, policy/schema, Tier 1, data+eval harness, vertical slice + gate
+- [x] Phase 5–7: Tier 2 semantic detector, scale + reliability, Tier 3 judge (mock invariant; real Groq integration optional, off by default)
+- [x] Phase 8: invariant/property/fuzz sweep (7 invariant tests, 5 Hypothesis properties)
+- [ ] Phase 9: interface (cut — CLI is the interface)
+- [x] Phase 10: write-up (`SUBMISSION.md`)
+- [x] Phase 11: freeze + submit
