@@ -243,7 +243,8 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any],
                     *, tier2_enabled: bool) -> str:
     """Deterministic, byte-identical across runs. No timing, no wall-clock."""
     lines: list[str] = []
-    lines.append(f"Pipeline: Tier 1 only + Tier 2 {'on' if tier2_enabled else 'off'}")
+    tier2_label = "on" if tier2_enabled else "off"
+    lines.append(f"Pipeline: Tier 1 + Tier 2 ({tier2_label})")
     lines.append(f"  Per-rule table:  Tier 1 findings only "
                  f"(declared gaps are Tier-1 misses; Tier 2 may recover them)")
     lines.append(f"  Confusion matrix: full pipeline verdict "
@@ -291,14 +292,23 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any],
     # cell shows calls the full pipeline missed. If per-rule FN > 0 for a
     # rule but matrix VIOLATION→PASS == 0, Tier 2 (or REVIEW fail-closed)
     # recovered the gap.
-    gaps_caught_by_tier2 = sum(
+    # Compute the split from the confusion matrix (not from per-rule FN, which
+    # is Tier-1-only). The matrix cell (VIOLATION, PASS) shows calls the full
+    # pipeline dropped; (VIOLATION, VIOLATION) recovered; (VIOLATION, REVIEW)
+    # escalated. Report the split honestly.
+    gaps_reported = sum(
         c["fn"] for c in per_rule.values() if c["declared_gap"] > 0
     )
-    if tier2_enabled and gaps_caught_by_tier2 > 0:
+    if tier2_enabled and gaps_reported > 0:
+        conf_early = _confusion_counts(rows)
+        recovered = conf_early.get(("VIOLATION", "VIOLATION"), 0)
+        escalated = conf_early.get(("VIOLATION", "REVIEW"), 0)
+        dropped = conf_early.get(("VIOLATION", "PASS"), 0)
         lines.append("")
         lines.append(
-            f"Note: {gaps_caught_by_tier2} Tier-1 missed calls "
-            f"(declared gaps) are recovered by Tier 2 in the matrix below."
+            f"Note: {gaps_reported} Tier-1 misses on declared-gap rules. "
+            f"Full pipeline outcomes: {recovered} recovered as VIOLATION, "
+            f"{escalated} escalated to REVIEW, {dropped} dropped (PASS)."
         )
     conf = _confusion_counts(rows)
     lines.append("")

@@ -9,7 +9,11 @@ Design:
   - Real Groq call at runtime (Llama 3.1 8B Instant, JSON mode).
   - Strict JSON output; malformed -> None -> aggregate() fail-closes to REVIEW.
   - Record-and-replay cache at data/judge_cache.jsonl. Replays do not call
-    the API. The committed cache makes the grader's run offline-safe.
+    the API. In the shipped configuration, the cache is empty and Tier 3 is
+    OFF by default: `make run` uses `--tier3 off`, so no API key or cache is
+    needed. Enabling `--tier3 on` without GROQ_API_KEY falls back to the mock
+    (returns "uncertain", fail-closed to REVIEW). With a live key, responses
+    are appended to the cache; a subsequent run replays them offline.
   - On rate limit / network failure / timeout -> deterministic mock fallback
     that returns {"status": "uncertain", "reason": "judge unavailable"}.
     Uncertain routes to REVIEW via aggregate's precedence, never PASS.

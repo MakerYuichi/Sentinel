@@ -122,3 +122,25 @@ def test_raw_hash_of_string_vs_dict_differs():
 def test_ingest_never_raises(bad):
     r = ingest(bad)
     assert isinstance(r, (Accepted, Rejected))
+
+def test_malformed_reason_does_not_echo_raw_values():
+    """A malformed call's finding.reason must not include the customer's raw
+    text or other PII. Pydantic's `msg` field is safe (it's the schema error),
+    but `input` would leak."""
+    secret_text = "Ravi Kumar's account 1234567890"
+    r = ingest({
+        "call_id": "c_pii_test",
+        "started_at": "2026-12-03T10:00:00+05:30",
+        "customer_tz": "Asia/Kolkata",
+        "language": "en",
+        "turns": [{"idx": 0, "speaker": "agent", "start": 0.0, "end": 1.0,
+                   "text": secret_text, "asr_conf": 5.0}],  # asr_conf invalid
+    })
+    assert isinstance(r, Rejected)
+    reason = r.findings[0].reason if r.findings else r.reason
+    assert secret_text not in reason, (
+        f"malformed-input reason echoes raw text: {reason!r}"
+    )
+    assert "1234567890" not in reason, (
+        f"malformed-input reason echoes PII: {reason!r}"
+    )
