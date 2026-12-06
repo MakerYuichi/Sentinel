@@ -28,28 +28,12 @@ from sentinel.tier2.embedder import bank_matrix, embed_batch
 from sentinel.tier2.example_bank import EXAMPLE_BANK
 
 
-# Thresholds from 5.4 calibration on the dev bank (bench/calibration_report.md,
-# bench/calibration_sweep.md, bench/calibration_fine_sweep.md).
-#
-# The score distributions overlap (pos_min=0.661, neg_max=0.752, margin=-0.091)
-# so no threshold pair catches every threat with zero false alarms. The fine
-# sweep of t_low at fixed t_high=0.75 shows a clear plateau in [0.685, 0.700]:
-#   t_low=0.685: threats_cleared=0.0588, clean_REVIEW=0.0112, recall=0.7059
-#   t_low=0.690: threats_cleared=0.0588, clean_REVIEW=0.0110, recall=0.7059
-#   t_low=0.695: threats_cleared=0.0588, clean_REVIEW=0.0110, recall=0.7059
-#   t_low=0.700: threats_cleared=0.0588, clean_REVIEW=0.0108, recall=0.7059
-# Below 0.685, clean_REVIEW climbs steeply (0.680→0.665 costs 17% REVIEW
-# for one more threat). Above 0.705, threats_cleared doubles for no saving.
-# 0.685 is the knee: 1 step above the REVIEW shoulder, at the plateau's
-# cost minimum.
-#
-# Operating point at (0.685, 0.75):
-#   - VIOLATION recall:  0.706  (12/17 dev positives)
-#   - catches (VIOLATION + REVIEW): 0.941  (16/17)
-#   - clean false-positive rate: 0.004 (0.4% of clean turns)
-#   - clean REVIEW rate: 0.011 (1.1% of clean turns routed to human review)
-T_LOW = 0.685
-T_HIGH = 0.75
+from sentinel.tier2.config import T_UNCERTAIN, T_CLEAR
+
+# Backward-compat aliases for code that still uses T_LOW/T_HIGH.
+# New code should import T_UNCERTAIN/T_CLEAR from config.py.
+T_LOW = T_UNCERTAIN
+T_HIGH = T_CLEAR
 
 
 def detect_semantic(
