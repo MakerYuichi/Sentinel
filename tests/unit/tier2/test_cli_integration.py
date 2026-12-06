@@ -20,13 +20,13 @@ def _capture(argv):
 
 
 def test_tier2_on_by_default():
-    """Without --tier2, the metrics header says Tier 2 on."""
+    """Without --tier2, the metrics header says Tier 2 is on."""
     rc, out, _ = _capture(["--bank", "golden", "--seeds", "1", "--sample", "0",
                            "--seed", "0", "--bulk", "0"])
     assert rc == 0
-    # The header now says "Pipeline: Tier 1 only + Tier 2 on"
-    assert "Tier 2 on" in out
-    assert "Tier 2 off" not in out
+    # The header now says "Pipeline: Tier 1 + Tier 2 (on)"
+    assert "Tier 1 + Tier 2 (on)" in out
+    assert "Tier 1 + Tier 2 (off)" not in out
 
 
 def test_tier2_off_flag():
@@ -34,8 +34,8 @@ def test_tier2_off_flag():
     rc, out, _ = _capture(["--bank", "golden", "--seeds", "1", "--sample", "0",
                            "--seed", "0", "--bulk", "0", "--tier2", "off"])
     assert rc == 0
-    assert "Tier 2 off" in out
-    assert "Tier 2 on" not in out
+    assert "Tier 1 + Tier 2 (off)" in out
+    assert "Tier 1 + Tier 2 (on)" not in out
 
 
 def test_tier2_does_not_break_rejected_path():
