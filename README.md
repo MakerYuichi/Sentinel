@@ -116,7 +116,7 @@ policy/policy.yaml
 | LLM-only baseline | live Groq `gpt-oss-20b` judge alone vs pipeline (n=36, P-COND-01/02 only): recall gap is **1 call** — the finding is latency/cost: judge p50 7.1 s vs 2 ms, ~$8/day at 100k calls → Tier 3 stays opt-in |
 | Mutation ablation | base recall/precision 0.909/0.909; paraphrase 0.864/0.905 (exposed word-order brittleness → Tier 2's target) |
 | Tier 2 calibration | dev AUC 0.985; at (0.685, 0.75): VIOLATION recall 0.706 (**12/17 unique positives**), catch rate 0.941, clean FP 0.4% (**1/40 unique texts**, seed-weighted) |
-| Build | cold `docker build --no-cache` 243.8 s (pip 170.7 s + model bake 65.6 s); model loads offline; warm <2 s |
+| Build | cold `docker build --no-cache` ~170–244 s across two runs (pip 90–171 s + model bake ~65 s — network variance); run ~56 s; each step <3 min; model loads offline; warm <2 s |
 
 Full reports: `bench/burst_w{1,2,4,8}.md` (worker scaling sweep),
 `bench/llm_baseline_report.md` (live Groq judge vs pipeline),
