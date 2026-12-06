@@ -22,7 +22,7 @@ flowchart LR
         D -- "score ≥ 0.75" --> E["VIOLATION finding"]
         D -- "0.685–0.75" --> F["uncertain → REVIEW"]
         D -- "< 0.685" --> G["clear"]
-        E --> H["Tier 3 — Groq judge<br/>llama-3.1-8b · strict JSON<br/>record-replay cache"]
+        E --> H["Tier 3 — Groq judge<br/>gpt-oss-20b · strict JSON<br/>record-replay cache"]
         F --> H
         G --> H
     end
@@ -37,8 +37,12 @@ flowchart LR
 ```
 
 At 100k calls/day the sustained rate is ~1.2 calls/s; the measured burst
-capacity is ~103 calls/s (10k calls, 4 workers), which is ~86× the
-sustained requirement.
+capacity is ~332 calls/s (10k calls, 4 real worker threads via
+`asyncio.to_thread` + per-thread ONNX sessions), which is ~285× the
+sustained requirement. Scaling is near-linear to w4 (96.6 → 184.0 →
+331.6 calls/s at w1/w2/w4); beyond that, ONNX contention can trip the
+circuit breaker, which degrades calls to REVIEW rather than dropping
+them.
 
 Verdicts fail closed: anything uncertain, low-confidence, malformed, or
 judge-skipped routes to **REVIEW**, never PASS. The Tier 3 judge may escalate
@@ -78,7 +82,7 @@ print `REJECTED` with the error; they are never silently dropped. Useful flags:
 |---|---|---|---|
 | 1 | Deterministic detectors: state machines, phrase lists, metadata rules (calling hours, language, ASR floor, latency), PII guard | ~free | Precision-first baseline; catches all 12 rules' hard cases |
 | 2 | `bge-small-en-v1.5` embeddings (fastembed/ONNX, baked into image, offline) vs per-rule example banks; cosine bands `<0.685` clear / `[0.685,0.75)` REVIEW / `≥0.75` violation | ~ms/turn | Recovers paraphrased violations Tier 1 misses (+0.33 recall on P-COND-01/02) |
-| 3 | Groq `llama-3.1-8b-instant`, strict JSON, record-replay cache (`data/judge_cache.jsonl`) | ~s/call | Advisory escalation on P-COND-01/02; cannot clear |
+| 3 | Groq `openai/gpt-oss-20b`, strict JSON, record-replay cache (`data/judge_cache.jsonl`) | ~s/call | Advisory escalation on P-COND-01/02; cannot clear |
 
 Policy lives in `policy/policy.yaml` — one rule per entry with severity, tier-1
 detector, tier-2 polarity/examples, and an honest citation (real RBI/DPDP/TRAI
@@ -103,14 +107,17 @@ policy/policy.yaml
 |---|---|
 | Gate | full pytest suite passes in-image (`make test-docker`) |
 | `make run` | 1,100 calls audited in ~37 s; bulk 5,000 in ~10.6 s (~473 calls/s) |
-| Burst | 10,000 calls, 4 workers: 102.9 calls/s, p50 0.2 ms, p99 144 ms, 0 dropped |
+| Burst | 10,000 calls: 96.6 / 184.0 / 331.6 calls/s at 1 / 2 / 4 workers (breaker closed, `tier2_skipped`=0); p99 158.5 ms at w4, 0 dropped |
 | Tier ablation | P-COND-01/02 recall 0.667 → 1.000 with Tier 2; other rules unchanged |
+| LLM-only baseline | live Groq `gpt-oss-20b` judge alone: recall 0.750, p50 7.1 s vs pipeline 0.833 / 2 ms (n=36, judge covers P-COND-01/02 only); ~$8/day at 100k calls if judge ran on every call |
 | Mutation ablation | base recall/precision 0.909/0.909; paraphrase 0.864/0.905 (exposed word-order brittleness → Tier 2's target) |
 | Tier 2 calibration | dev AUC 0.985; at (0.685, 0.75): VIOLATION recall 0.706, catch rate 0.941, clean FP 0.4% |
 | Build | cold `docker build --no-cache` 243.8 s (pip 170.7 s + model bake 65.6 s); model loads offline; warm <2 s |
 
-Full reports: `bench/burst_report.md`, `bench/tier_ablation_report.md`,
-`bench/calibration_report.md`, `bench/cold_build.md`.
+Full reports: `bench/burst_w{1,2,4,8}.md` (worker scaling sweep),
+`bench/llm_baseline_report.md` (live Groq judge vs pipeline),
+`bench/tier_ablation_report.md`, `bench/calibration_report.md`,
+`bench/cold_build.md`.
 
 ## Honest caveats
 

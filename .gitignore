@@ -14,3 +14,6 @@ htmlcov/
 .pip-cache/
 .pip-cache/
 .env
+
+# Tier 3 judge replay cache (runtime-generated)
+data/judge_cache.jsonl

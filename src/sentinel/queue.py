@@ -173,7 +173,15 @@ class AuditQueue:
             attempts = self._attempts.get(item.seq, 0) + 1
             self._attempts[item.seq] = attempts
             try:
-                maybe = self._process_fn(item.payload)
+                # process_fn is synchronous and CPU-bound (Tier 1 + ONNX
+                # Tier 2). Run it in a worker thread so N worker tasks
+                # actually overlap; the embedder/breaker/store locks
+                # serialize the shared mutable state. Without to_thread
+                # the whole audit blocks the event loop and --workers is
+                # cosmetic.
+                maybe = await asyncio.to_thread(
+                    self._process_fn, item.payload,
+                )
                 if isinstance(maybe, Awaitable):
                     verdict = await maybe
                 else:

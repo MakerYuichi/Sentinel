@@ -2642,3 +2642,72 @@ wrong scope). The pattern: a shared surface (a dataclass, a findings list,
 a lock, a pattern list) has *n* consumers, and a change to one is silently
 correct for some and silently wrong for others. The defense is grep — find
 every consumer, check each one's behavior.
+
+## Entry 064 — 2026-12-07 — `process_one` ran inline on the event loop; `--workers` was cosmetic
+
+**Symptom:** `bench/burst_report.md` claimed 102.9 calls/s "with 4 workers",
+but `AuditQueue._process_one` awaited `self._process_fn(payload)` directly.
+`process_fn` is synchronous and CPU-bound (Tier 1 + ONNX Tier 2), so each
+worker task ran its audit to completion before the loop could switch. All N
+workers shared one thread of actual inference; `--workers` changed queue
+bookkeeping only.
+
+**Fix:** `_process_one` now calls `await asyncio.to_thread(self._process_fn,
+item.payload)`. The locks that already existed (`_TURN_LOCK`, breaker lock,
+store locks) were built for exactly this. Docstrings in `queue.py`,
+`breaker.py`, `embedder.py` claimed `to_thread` was used — they described
+the intended design, not the code. Same class of bug as the `queue.put`
+docstring (Entry ~055): comments asserting behavior the code didn't have.
+
+**Follow-on:** with real threads, the single shared ONNX session +
+`_MODEL_LOCK` became the next serializer — every worker queued on one
+inference lock, producing >2s Tier-2 latencies that tripped the breaker.
+`embedder.py` now keeps one fastembed session PER THREAD (`_MODELS` dict
+guarded by `_MODELS_LOCK` for get-or-create only). Cost ~90MB/session,
+bounded by worker count.
+
+**Measured:** 10k-call burst, breaker closed, `tier2_skipped`=0:
+w1 96.6, w2 184.0, w4 331.6 calls/s — near-linear to w4 under
+linux/amd64-on-arm64 emulation. w8 trips the breaker's 2s slow threshold
+under ONNX contention → mass REVIEW (fail-closed, correct but degraded;
+`bench/burst_w8.md` documents it). The burst report now prints verdict
+mix + `tier2_skipped` count so degraded runs can't be misread as
+full-pipeline throughput.
+
+**Recurring theme:** "the docstring said it, the code didn't" — third
+instance this project (queue.put, store wiring, to_thread). When a
+concurrency claim appears in docs, grep for the mechanism, not the words.
+
+## Entry 065 — 2026-12-07 — Tier 3 had never reached the live API: dead model + format-string crash
+
+**Symptom:** `--tier3 on` with a real `GROQ_API_KEY` still produced only
+`uncertain` verdicts. Two independent bugs, either alone fatal:
+
+1. `MODEL = "llama-3.1-8b-instant"` was decommissioned by Groq — every
+   call returned 404 `model_not_found` → caught → `uncertain`.
+2. `SYSTEM_PROMPT.format(...)` crashed with `KeyError: '"status"'` —
+   the prompt embeds a literal JSON example `{"status": ...}` and `.format`
+   interpreted the braces as fields. The crash happened BEFORE the API
+   call, outside the try/except, so it propagated.
+
+Either bug alone made live Tier 3 impossible; together they guaranteed the
+mock fallback was the only path ever exercised. All prior "judge"
+behavior in tests/benchmarks was mock.
+
+**Fix:** `MODEL = "openai/gpt-oss-20b"` (verified live: clean JSON,
+~0.7s); JSON braces in `SYSTEM_PROMPT` doubled for `.format`. Also fixed
+`groq==0.11.0` incompatibility with httpx 0.29 (`proxies` kwarg removed)
+by pinning `httpx==0.27.2` in requirements.in and regenerating the lock.
+
+**Verified live:** `GroqJudge.evaluate` on a P-COND-01 violating call
+returns `violation` with a real reason; safe call returns `safe`.
+First real judge numbers (`bench/llm_baseline_report.md`, n=36):
+recall 0.750, p50 7.1s vs pipeline 0.833 / 2ms — the judge is slower AND
+less accurate on this sample, which is the empirical argument for Tier 3
+being opt-in.
+
+**Recurring theme:** a fallback path that always triggers is
+indistinguishable from a working path until someone checks whether the
+primary path ever ran. The mock's "uncertain" output was *correct-looking*
+output — fail-closed masked total feature death. Instrumentation question
+for any fallback: "has the primary path EVER succeeded?"

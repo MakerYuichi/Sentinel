@@ -110,6 +110,15 @@ async def _run_burst(n: int, workers: int) -> dict:
     outcomes = aq.results_in_order()
     failed = sum(1 for o in outcomes if o.reason == "worker_failed")
     shutdowns = sum(1 for o in outcomes if o.reason == "shutdown")
+    # Verdict mix — critical when the breaker opens: calls audited with
+    # Tier 2 skipped are REVIEW-by-design, so raw throughput overstates
+    # full-pipeline capacity.
+    status_counts: dict[str, int] = {}
+    tier2_skipped_n = 0
+    for o in outcomes:
+        status_counts[o.verdict.status] = status_counts.get(o.verdict.status, 0) + 1
+        if o.verdict.tier2_skipped:
+            tier2_skipped_n += 1
 
     latencies.sort()
     def _p(p: float) -> float:
@@ -130,6 +139,8 @@ async def _run_burst(n: int, workers: int) -> dict:
         "shutdown": shutdowns,
         "n_outcomes": len(outcomes),
         "breaker_state": breaker.state.value,
+        "status_counts": status_counts,
+        "tier2_skipped": tier2_skipped_n,
     }
 
 
@@ -158,6 +169,11 @@ def main() -> None:
         f"- **shutdown outcomes**: {result['shutdown']}",
         f"- **outcomes recorded**: {result['n_outcomes']}",
         f"- **breaker final state**: {result['breaker_state']}",
+        f"- **verdict mix**: " + ", ".join(
+            f"{k}={v}" for k, v in sorted(result["status_counts"].items())),
+        f"- **tier2_skipped calls**: {result['tier2_skipped']} "
+        "(breaker opened mid-run; these are REVIEW by design, so "
+        "throughput overstates full-pipeline capacity)",
         "",
         "## Effective sample size",
         "",
@@ -178,6 +194,18 @@ def main() -> None:
         "correctly; if it sits at 0, the producer never caught up to the "
         "workers (fine) or maxsize is too large.",
     ]
+    if result["breaker_state"] != "closed":
+        md_extra = [
+            "",
+            "## Degraded-mode warning",
+            "",
+            f"The breaker ended **{result['breaker_state']}** and "
+            f"{result['tier2_skipped']} calls were audited with Tier 2 "
+            "skipped (REVIEW by design). Throughput and latency in this "
+            "report measure degraded mode, not full-pipeline capacity — "
+            "do not compare calls/sec against the closed-breaker runs.",
+        ]
+        md.extend(md_extra)
     args.out.write_text("\n".join(md) + "\n")
     print(f"wrote {args.out}")
 

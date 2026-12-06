@@ -1,8 +1,9 @@
 """Tier 2 embedding loader.
 
-Uses fastembed (ONNX, no torch). The model is all-MiniLM-L6-v2.
-Model loading is cached per-process via lru_cache, so `_model()` is called
-once. Bank matrices are cached per rule. Turn embeddings are cached with a
+Uses fastembed (ONNX, no torch). The model is BAAI/bge-small-en-v1.5.
+One ONNX session is kept per calling thread (see _MODELS below), so
+asyncio.to_thread workers get real parallel inference. Bank matrices are
+cached per rule. Turn embeddings are cached with a
 bounded LRU (bounded so memory doesn't grow unbounded on long-running
 processes; in the CLI, the process exits after one run anyway, but Phase 6
 may keep it alive).
@@ -16,7 +17,6 @@ from __future__ import annotations
 import os
 import threading
 from collections import OrderedDict
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -33,27 +33,37 @@ CACHE_DIR = Path(os.environ.get("FASTEMBED_CACHE_DIR", "/opt/fastembed"))
 _TURN_CACHE_MAX = 50_000
 
 
-# Locks: Phase 6 adds multi-worker concurrency via asyncio.to_thread.
+# Locks: asyncio.to_thread workers call embed_batch concurrently.
 #
-# _MODEL_LOCK serializes calls into fastembed's .embed() on the single shared
-# model object. fastembed's thread-safety is not documented; serializing is
-# the safe default. Parallelism comes from batch amortization — one embed()
-# call with 5 texts is cheaper per text than 5 separate calls.
+# _MODELS holds one ONNX session PER THREAD. A single shared session plus a
+# global lock serializes all inference — with real worker threads that
+# produced a lock convoy: queued calls exceeded the breaker's 2s slow
+# threshold and Tier 2 got skipped (observed in the worker-scaling burst).
+# Per-thread sessions let N workers run N inferences in parallel; each
+# session is used by exactly one thread, so no inference lock is needed.
+# Cost: ~90MB per session, bounded by worker count in practice.
 #
+# _MODELS_LOCK guards the dict itself (get-or-create), not inference.
 # _TURN_LOCK guards the LRU cache. Under concurrent access, an unlocked
 # OrderedDict can raise KeyError on popitem racing with __getitem__.
-_MODEL_LOCK = threading.Lock()
+_MODELS: dict[int, TextEmbedding] = {}
+_MODELS_LOCK = threading.Lock()
 _TURN_LOCK = threading.Lock()
 
 
-@lru_cache(maxsize=1)
 def _model() -> TextEmbedding:
-    """Load once per process. lru_cache guarantees it."""
-    return TextEmbedding(
-        model_name=MODEL_NAME,
-        cache_dir=str(CACHE_DIR),
-        threads=1,
-    )
+    """Return this thread's ONNX session, creating it on first use."""
+    tid = threading.get_ident()
+    with _MODELS_LOCK:
+        m = _MODELS.get(tid)
+        if m is None:
+            m = TextEmbedding(
+                model_name=MODEL_NAME,
+                cache_dir=str(CACHE_DIR),
+                threads=1,
+            )
+            _MODELS[tid] = m
+        return m
 
 
 def embed_batch(texts: list[str]) -> np.ndarray:
@@ -64,8 +74,7 @@ def embed_batch(texts: list[str]) -> np.ndarray:
     """
     if not texts:
         return np.zeros((0, EMBED_DIM), dtype=np.float32)
-    with _MODEL_LOCK:
-        vectors = list(_model().embed(texts))
+    vectors = list(_model().embed(texts))
     arr = np.asarray(vectors, dtype=np.float32)
     # L2-normalize: fastembed already returns normalized vectors for
     # MiniLM-L6-v2, but we normalize explicitly so cosine similarity is a
@@ -141,6 +150,6 @@ def embed_turn(text: str) -> np.ndarray:
 
 def reset_caches() -> None:
     """Test-only: reset model + bank + turn caches between tests."""
-    _model.cache_clear()
+    _MODELS.clear()
     _BANK_CACHE.clear()
     _TURN_CACHE.clear()

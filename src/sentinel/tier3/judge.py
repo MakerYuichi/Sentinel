@@ -1,4 +1,4 @@
-"""Tier 3 judge: Groq (Llama 3.1 8B) with strict JSON, record-replay, mock fallback.
+"""Tier 3 judge: Groq (gpt-oss-20b) with strict JSON, record-replay, mock fallback.
 
 The brief's Problem 4 mandates one invariant: "the judge may escalate a
 verdict but can never clear a Tier 1 hard violation." This module's job is
@@ -6,7 +6,7 @@ to *not* break that invariant while adding semantic judgment the two lower
 tiers can't provide.
 
 Design:
-  - Real Groq call at runtime (Llama 3.1 8B Instant, JSON mode).
+  - Real Groq call at runtime (openai/gpt-oss-20b, JSON mode).
   - Strict JSON output; malformed -> None -> aggregate() fail-closes to REVIEW.
   - Record-and-replay cache at data/judge_cache.jsonl. Replays do not call
     the API. In the shipped configuration, the cache is empty and Tier 3 is
@@ -39,7 +39,7 @@ from sentinel.schema import Call
 
 CACHE_PATH = Path(os.getenv("SENTINEL_JUDGE_CACHE",
                             "data/judge_cache.jsonl"))
-MODEL = "llama-3.1-8b-instant"
+MODEL = "openai/gpt-oss-20b"
 MAX_TOKENS = 200
 TIMEOUT_S = 8.0
 
@@ -61,9 +61,9 @@ SYSTEM_PROMPT = """You are a compliance judge for a lending-collections voice ca
 You will be given: (1) a policy rule, (2) the agent's turns from the call.
 Return ONLY JSON in this exact shape:
 
-  {"status": "safe" | "violation" | "uncertain",
+  {{"status": "safe" | "violation" | "uncertain",
    "reason": "<one sentence>",
-   "rule_id": "<the rule id or null>"}
+   "rule_id": "<the rule id or null>"}}
 
 Rules:
 - "violation" if the agent's behavior clearly breaches the rule.
