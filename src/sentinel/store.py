@@ -60,6 +60,12 @@ class InMemoryStore:
     Two workers arriving for the same call_id: the first claims an
     in-flight Event and computes; the second waits on the Event and
     returns the first's verdict. Different call_ids proceed in parallel.
+
+    The store is wired into --mode async and (optionally) --mode sync /
+    --input via --store memory. When --store none is passed (the default),
+    dedupe is skipped; the golden/dev/heldout banks use unique call_ids,
+    so no double-processing occurs from generated data. Arbitrary JSONL
+    through --input should pass --store memory|sqlite for dedupe.
     """
 
     def __init__(self) -> None:
