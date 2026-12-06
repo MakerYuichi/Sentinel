@@ -100,16 +100,21 @@ class AuditQueue:
             return dict(self._outcomes)
 
     def put(self, call_id: str, payload: Any) -> int:
-        """Enqueue, blocking when full. Returns the sequence number.
+        """Non-blocking enqueue. Raises QueueFull if full.
+
+        This is the CLI producer's policy: fail fast and let the caller's
+        retry loop (with await asyncio.sleep) apply backpressure. For the
+        API-producer policy (shed load immediately), use put_or_shed().
 
         Raises QueueClosed if close() has started.
+
+        (An earlier version of this docstring said "blocking when full" —
+        inaccurate. The body was always put_nowait; the caller's block-retry
+        loop is what produces the blocking *behavior*, not this method.)
         """
         if self._closed:
             raise QueueClosed("queue is closed")
         seq = self._next_seq
-        # Put first; only consume the sequence number on success. This keeps
-        # seq values contiguous: a QueueFull retry does not burn a number,
-        # so results_in_order() indices match iteration indices.
         self._q.put_nowait(QueueItem(seq=seq, call_id=call_id, payload=payload))
         self._next_seq += 1
         return seq
@@ -182,11 +187,28 @@ class AuditQueue:
                         reason="worker_failed",
                     )
                 else:
-                    try:
-                        self._q.put_nowait(item)
-                    except asyncio.QueueFull:
-                        await asyncio.sleep(0.001)
-                        self._q.put_nowait(item)
+                    # Re-enqueue for retry. Bounded retry with a small sleep
+                    # loop: if the queue stays full (producer outpaces workers
+                    # or we're shutting down), give up after a few attempts
+                    # and mark worker_failed rather than crash the worker.
+                    requeued = False
+                    for _ in range(10):  # 10ms total
+                        try:
+                            self._q.put_nowait(item)
+                            requeued = True
+                            break
+                        except asyncio.QueueFull:
+                            await asyncio.sleep(0.001)
+                    if not requeued:
+                        self._record(
+                            item.seq,
+                            _failed_verdict(
+                                item.call_id,
+                                f"retry requeue failed after {_MAX_ATTEMPTS} "
+                                f"attempts: queue full",
+                            ),
+                            reason="worker_failed",
+                        )
             except Exception as e:
                 self._record(
                     item.seq,

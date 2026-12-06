@@ -51,8 +51,16 @@ def _load_bank(bank: str) -> tuple[tuple[CallTemplate, ...], BankSlots]:
     if bank == "dev":
         from sentinel.datagen.templates_dev import DEV_SLOTS, DEV_TEMPLATES
         return DEV_TEMPLATES, DEV_SLOTS
-    # handwritten / retrieval land in Phase 3.3+.
-    raise SystemExit(f"unknown bank {bank!r} (available: golden, heldout, dev)")
+    # handwritten is a CALL-loader (sentinel.datagen.handwritten), not a
+    # BankSlots/CallTemplate bank — see data/handwritten/README.md and
+    # tests/unit/datagen/test_handwritten.py. It is not runnable via
+    # --bank because it isn't the same shape as golden/heldout/dev.
+    # retrieval/ was cut per the brief's cut-list (no RAG tier shipped).
+    raise SystemExit(
+        f"unknown bank {bank!r} (available: golden, heldout, dev). "
+        f"The handwritten set loads via sentinel.datagen.handwritten.load_handwritten(); "
+        f"retrieval corpus was cut."
+    )
 
 
 def _assert_no_detector_collision(rules: list[Any]) -> None:

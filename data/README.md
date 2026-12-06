@@ -79,3 +79,14 @@ and is a likely defense question. Move to a policy config key
 (`permitted_languages`) in Phase 4 or note as known limitation. Dev's
 P-LANG-01 violating template uses `"bn"` (Bengali), which is correctly
 outside the permitted set.
+
+## Bank layout — what's a bank vs. what isn't
+
+| Directory | Contents | Loader |
+|---|---|---|
+| `data/handwritten/` | 15 hand-written call JSONL envelopes with labels | `sentinel.datagen.handwritten.load_handwritten()` |
+| `data/heldout/` | Baseline measurements (`before_tier2.txt`) | N/A (output artifact) |
+| `data/dev/` | Baseline measurements, if present | N/A (output artifact) |
+| `data/golden/` | *(removed — templates live in `src/sentinel/datagen/templates_golden.py`)* | N/A |
+
+`golden`, `heldout`, and `dev` are `BankSlots`/`CallTemplate` banks that render via `render_variants(tpl)`. Handwritten is a different data shape (literal JSON call envelopes with labels) and loads via `load_handwritten()`, not `_load_bank`. The `--bank` flag on the CLI only accepts the three template banks; handwritten is exercised via `tests/unit/datagen/test_handwritten.py` and is the source of the "leakage-clean, label-complete" claim in the submission.
