@@ -59,6 +59,4 @@ Apple Silicon, Docker `linux/amd64`:
 
 ## 8. AI Assistance Audit Log (Mandatory)
 
-**Tools:** AI-assisted sessions for implementation, tests, benchmarks; 65+ logged entries in `AI_LOG.md`.
-
 **Flawed-logic instance:** the mutation engine labeled *clean* variants with the rule the *violating* variant violated — caught by impossible per-row counts. Fix: label clean variants from their own rules via shared `status_from_statuses()` precedence. Also logged: unpinned `FROM python:slim` → pinned base with an enforcing meta-test.
