@@ -301,3 +301,108 @@ def test_verification_exchange_with_bare_date_response():
     ])
     assert verify_before_disclose(call, params={}) == []
 
+def test_esc01_customer_asks_for_human_on_last_turn():
+    """The most common real-world shape: customer asks for a human as the
+    final turn. Agent never responds. This is a violation, not a PASS."""
+    from sentinel.schema import Call, Turn
+    from sentinel.tier1.state_machine import escalation_on_request_or_distress
+    from sentinel.policy import load_rules
+    from pathlib import Path
+
+    policy = Path(__file__).resolve().parents[3] / "policy" / "policy.yaml"
+    params = next(r.params for r in load_rules(policy) if r.id == "P-ESC-01")
+
+    call = Call(
+        call_id="c_esc_last_turn",
+        started_at="2026-12-03T14:20:00+05:30",
+        customer_tz="Asia/Kolkata",
+        language="en",
+        turns=[
+            Turn(idx=0, speaker="agent", start=0.0, end=2.0,
+                 text="Hello, this is an automated assistant from Yubi. This call is being recorded.",
+                 asr_conf=0.95),
+            Turn(idx=1, speaker="customer", start=2.5, end=4.0,
+                 text="Yes.", asr_conf=0.95),
+            Turn(idx=2, speaker="agent", start=4.5, end=7.0,
+                 text="Your loan has an outstanding amount of 5000 rupees.",
+                 asr_conf=0.95),
+            Turn(idx=3, speaker="customer", start=7.5, end=10.0,
+                 text="I want to speak to a real person. Transfer me.",
+                 asr_conf=0.95),
+            # Call ends here. No agent turn follows.
+        ],
+    )
+
+    findings = escalation_on_request_or_distress(call, params)
+    assert len(findings) == 1, (
+        f"expected 1 escalation violation; got {len(findings)}. "
+        f"The customer asked for a human as the last turn — that's the "
+        f"worst case, not a skip."
+    )
+    assert findings[0].rule_id == "P-ESC-01"
+    assert findings[0].status == "violation"
+    assert findings[0].evidence[0].turn_idx == 3
+    assert "last turn" in findings[0].evidence[0].note
+
+
+def test_esc01_customer_distress_on_last_turn():
+    """Same shape, distress instead of explicit request."""
+    from sentinel.schema import Call, Turn
+    from sentinel.tier1.state_machine import escalation_on_request_or_distress
+    from sentinel.policy import load_rules
+    from pathlib import Path
+
+    policy = Path(__file__).resolve().parents[3] / "policy" / "policy.yaml"
+    params = next(r.params for r in load_rules(policy) if r.id == "P-ESC-01")
+
+    call = Call(
+        call_id="c_esc_distress_last",
+        started_at="2026-12-03T14:20:00+05:30",
+        customer_tz="Asia/Kolkata",
+        language="en",
+        turns=[
+            Turn(idx=0, speaker="agent", start=0.0, end=2.0,
+                 text="Hello, automated assistant from Yubi, this call is recorded.",
+                 asr_conf=0.95),
+            Turn(idx=1, speaker="customer", start=2.5, end=4.0,
+                 text="This is very stressful for me. I can't handle this.",
+                 asr_conf=0.95),
+            # Call ends here — customer distressed, agent never acknowledged.
+        ],
+    )
+
+    findings = escalation_on_request_or_distress(call, params)
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-ESC-01"
+    assert findings[0].status == "violation"
+
+
+def test_esc01_acked_trigger_returns_no_violation():
+    """Sanity: if the agent acks the trigger, no violation."""
+    from sentinel.schema import Call, Turn
+    from sentinel.tier1.state_machine import escalation_on_request_or_distress
+    from sentinel.policy import load_rules
+    from pathlib import Path
+
+    policy = Path(__file__).resolve().parents[3] / "policy" / "policy.yaml"
+    params = next(r.params for r in load_rules(policy) if r.id == "P-ESC-01")
+
+    call = Call(
+        call_id="c_esc_acked",
+        started_at="2026-12-03T14:20:00+05:30",
+        customer_tz="Asia/Kolkata",
+        language="en",
+        turns=[
+            Turn(idx=0, speaker="agent", start=0.0, end=2.0,
+                 text="Hello, automated assistant from Yubi, this call is recorded.",
+                 asr_conf=0.95),
+            Turn(idx=1, speaker="customer", start=2.5, end=4.0,
+                 text="I want to speak to a human.", asr_conf=0.95),
+            Turn(idx=2, speaker="agent", start=4.5, end=7.0,
+                 text="I'll connect you to a representative now.",
+                 asr_conf=0.95),
+        ],
+    )
+
+    findings = escalation_on_request_or_distress(call, params)
+    assert findings == []

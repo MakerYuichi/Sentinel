@@ -335,14 +335,29 @@ def escalation_on_request_or_distress(call: Call, params: Any) -> list[Finding]:
                 trigger_idx = i
                 agent_turns_after_trigger = 0
 
-    # End of call with an unacknowledged trigger -> violation
-    if trigger_idx is not None and agent_turns_after_trigger > 0:
+    # End of call with an unacknowledged trigger -> violation.
+    # This fires regardless of how many agent turns followed the trigger.
+    # Zero agent turns after the trigger is the WORST case (customer asked
+    # for a human, call ended, no response at all), not a skip. The only
+    # case where this would be a false positive is if the trigger was
+    # acked, but then trigger_idx would already be None (set above).
+    if trigger_idx is not None:
+        # Distinguish three sub-cases for the note, all violations:
+        if agent_turns_after_trigger == 0:
+            note = "customer requested human/distress on the last turn; no agent response"
+        elif _contains_any(call.turns[trigger_idx].text,
+                           _ESCALATION_REQUEST_PATTERNS):
+            note = (f"customer asked for a human; no ack within "
+                    f"{agent_turns_after_trigger} agent turns (call ended)")
+        else:
+            note = (f"customer expressed distress; no ack within "
+                    f"{agent_turns_after_trigger} agent turns (call ended)")
         evidence = (Evidence(
             turn_idx=trigger_idx,
             start=call.turns[trigger_idx].start,
             end=call.turns[trigger_idx].end,
             text_masked=mask_and_truncate(call.turns[trigger_idx].text),
-            note=f"call ended with no escalation ack within {ESCALATION_WINDOW_TURNS} agent turns",
+            note=note,
         ),)
         return [Finding(
             rule_id="P-ESC-01",
