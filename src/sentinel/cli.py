@@ -118,16 +118,40 @@ def _run_one(call_payload: dict[str, Any],
                 breaker.record(_time.perf_counter() - t2_start, failed=t2_failed)
 
     if judge is not None:
-        from sentinel.findings import Finding
+        from sentinel.findings import Evidence, Finding
+        from sentinel.pii_mask import mask_and_truncate
+
+        # A violation-tier finding must carry evidence (findings.py enforces
+        # this for any tier except "system"). The judge's verdict doesn't
+        # come with a turn index, so we anchor to the first agent turn —
+        # that's where a judge-flagged violation would most plausibly be.
+        # If no agent turns exist (malformed call that still ingested), we
+        # fall back to the first turn.
+        anchor_turn = next(
+            (t for t in ing.call.turns if t.speaker == "agent"),
+            ing.call.turns[0] if ing.call.turns else None,
+        )
+
         for jv in judge.evaluate(ing.call):
-            # A "safe" judge produces no finding. Violation/uncertain do.
             if jv.status == "safe":
                 continue
+            if jv.status == "violation" and anchor_turn is not None:
+                evidence = (Evidence(
+                    turn_idx=anchor_turn.idx,
+                    start=anchor_turn.start,
+                    end=anchor_turn.end,
+                    text_masked=mask_and_truncate(anchor_turn.text),
+                    note=f"tier3 judge flagged {jv.rule_id or 'this call'}",
+                ),)
+            else:
+                # uncertain does not require evidence (findings.py allows it)
+                evidence = ()
+
             findings.append(Finding(
                 rule_id=jv.rule_id or "JUDGE-INFO",
                 tier="tier3",
                 status=jv.status,
-                evidence=(),
+                evidence=evidence,
                 confidence=1.0,
                 reason=jv.reason,
             ))

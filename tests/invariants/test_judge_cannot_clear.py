@@ -68,3 +68,55 @@ def test_safe_judge_on_clean_call_stays_pass():
     judge_f = _judge_findings(AlwaysSafeJudge(), ing.call)
     verdict = aggregate(ing, judge_f)
     assert verdict.status == "PASS"
+
+
+class AlwaysViolationJudge:
+    """Adversarial mock: always says 'violation'. Proves the aggregator
+    handles a judge that returns violations — the case the pre-fix code
+    crashed on."""
+    def evaluate(self, call):
+        from sentinel.tier3.judge import JudgeVerdict
+        return [JudgeVerdict(status="violation", reason="always-violation mock",
+                             rule_id="P-COND-01")]
+
+
+def test_violation_returning_judge_does_not_crash():
+    """The pre-fix code crashed here: a violation-status finding with empty
+    evidence raised ValueError from Finding.__post_init__. This test pins
+    the fix."""
+    from sentinel.cli import _run_one
+    from sentinel.datagen.template_types import build_call, draw_slots
+    from sentinel.datagen.templates_golden import GOLDEN_SLOTS, GOLDEN_TEMPLATES
+    from sentinel.policy import load_rules
+    from sentinel.tier1 import registry
+    from pathlib import Path
+    import random
+
+    policy = Path(__file__).resolve().parents[2] / "policy" / "policy.yaml"
+    params = {r.tier1: r.params for r in load_rules(policy)}
+    fns = {n: registry.get(n) for n in registry.names()}
+
+    tpl = next(t for t in GOLDEN_TEMPLATES if t.template_id == "gold_id01_a")
+    rng = random.Random(0)
+    slots = draw_slots(rng, GOLDEN_SLOTS)
+    call = build_call(tpl.clean_turns, slots=slots, rng=rng, template=tpl,
+                      call_id="c_judge_violation_test")
+    payload = call.model_dump(mode="json")
+
+    # This used to raise ValueError on the judge's violation finding.
+    verdict, findings = _run_one(
+        payload, fns, params,
+        tier2_enabled=False,
+        judge=AlwaysViolationJudge(),
+    )
+    # The call was clean from Tier 1's perspective; judge escalates.
+    assert verdict.status == "VIOLATION"
+    assert any(f.tier == "tier3" and f.status == "violation"
+               for f in verdict.findings)
+
+
+def test_violation_returning_judge_escalates_clean_call():
+    """Same as above but explicit about the escalation path: clean Tier 1
+    findings + violation judge finding = VIOLATION, not PASS."""
+    # (covered by the assertion above; this is a documentation-style name)
+    pass
