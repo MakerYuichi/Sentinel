@@ -126,3 +126,100 @@ def test_sqlite_conflict_returns_review(tmp_path):
     assert calls == 1
     assert v2.status == "REVIEW"
     assert any(f.rule_id == "SYS-CONFLICT" for f in v2.findings)
+
+def test_sqlite_does_not_serialize_compute(tmp_path):
+    """Two different call_ids overlap during compute(), not serialize.
+
+    Before the fix, SQLiteStore.lookup_or_store held self._lock during
+    compute(). Two concurrent calls took ~2× the per-call time. After,
+    they overlap; total time is ~1× plus contention.
+
+    Measured by elapsed time, not barrier synchronization: a barrier
+    couples the threads' success to a timeout, which is itself a race.
+    The elapsed-time comparison is the honest signal.
+    """
+    import threading
+    import time
+    from sentinel.store import SQLiteStore
+    from sentinel.verdict import Verdict
+
+    store = SQLiteStore(tmp_path / "test.db")
+    per_call_s = 0.2
+
+    def slow_compute(call_id):
+        def _c():
+            time.sleep(per_call_s)
+            return Verdict(call_id=call_id, status="PASS", findings=(), reason="")
+        return _c
+
+    t0 = time.perf_counter()
+    threads = [
+        threading.Thread(target=lambda cid=cid: store.lookup_or_store(
+            cid, f"h{cid}", slow_compute(cid)))
+        for cid in ("c1", "c2")
+    ]
+    for t in threads: t.start()
+    for t in threads: t.join(timeout=10.0)
+    elapsed = time.perf_counter() - t0
+
+    # Serialized: ~0.4s (2 × 0.2). Parallel: ~0.2s.
+    # Allow generous overhead; the key signal is that it's < 1.5× per_call_s,
+    # i.e. clearly not serialized.
+    assert elapsed < per_call_s * 1.5, (
+        f"two computes took {elapsed:.2f}s; serialized would be ~"
+        f"{per_call_s * 2:.2f}s. Concurrency is broken."
+    )
+
+
+def test_same_call_id_computes_once_inmemory():
+    """Two threads race on the same call_id; compute runs exactly once."""
+    import threading
+    import time
+    from sentinel.store import InMemoryStore
+    from sentinel.verdict import Verdict
+
+    store = InMemoryStore()
+    calls = {"n": 0}
+    lock = threading.Lock()
+    results = []
+
+    def compute():
+        with lock:
+            calls["n"] += 1
+        time.sleep(0.05)
+        return Verdict(call_id="c1", status="PASS", findings=(), reason="")
+
+    def worker():
+        results.append(store.lookup_or_store("c1", "h1", compute))
+
+    threads = [threading.Thread(target=worker) for _ in range(5)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    assert calls["n"] == 1, f"compute ran {calls['n']} times; expected 1"
+    assert len(results) == 5
+    assert all(r.status == "PASS" for r in results)
+
+
+def test_sqlite_same_call_id_computes_once(tmp_path):
+    """Same as above, SQLite backend."""
+    import threading
+    import time
+    from sentinel.store import SQLiteStore
+    from sentinel.verdict import Verdict
+
+    store = SQLiteStore(tmp_path / "test.db")
+    calls = {"n": 0}
+    lock = threading.Lock()
+
+    def compute():
+        with lock:
+            calls["n"] += 1
+        time.sleep(0.05)
+        return Verdict(call_id="c1", status="PASS", findings=(), reason="")
+
+    threads = [threading.Thread(
+        target=lambda: store.lookup_or_store("c1", "h1", compute)
+    ) for _ in range(5)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    assert calls["n"] == 1, f"compute ran {calls['n']} times; expected 1"

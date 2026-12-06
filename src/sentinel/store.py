@@ -7,11 +7,6 @@ Key design (from ingest.py's contract):
   - dedupe_key = call.call_id  (the primary key)
   - content_hash  = stable hash of the validated call  (conflict detector)
 
-The two are different. Keying on content_hash would make conflict detection
-impossible: a same-call_id/different-content replay would have a different
-hash, appear as a "new record," and both versions would be stored. Keying on
-call_id makes the conflict a same-key, different-hash case that we can detect.
-
 Semantics:
   incoming                          stored        action
   -----------------------------------------------------------------------
@@ -19,44 +14,34 @@ Semantics:
   same call_id, same content_hash   present       return stored verdict, no recompute
   same call_id, different hash      present       return REVIEW with SYS-CONFLICT
 
-The store does NOT cache the audit's intermediate state. It stores the
-finished record — a Verdict plus its content_hash. A replay returns the stored
-verdict, not a recomputation. This is what makes the invariant hold: the second
-arrival of a call_id can never produce a second audit.
-
 Backends:
   - InMemoryStore: dict, single-process. Default for make run and tests.
-  - SQLiteStore: stdlib sqlite3, single-file. For make bench's burst run.
-    No aiosqlite dependency; reads/writes are wrapped in asyncio.to_thread
-    by the caller (the async worker), not by the store itself — the store
-    stays synchronous, the CLI's async path does the threading.
+  - SQLiteStore: stdlib sqlite3, single-file. Uses WAL mode so concurrent
+    readers/writers don't serialize against each other.
 
-Write-on-completion only:
-  - The store never writes a partial record. A worker that crashes mid-call
-    leaves no record; a retry processes cleanly.
-  - This is the simpler design from the Phase 6 review. The alternative —
-    "in-progress" state — is needed only if you want to distinguish
-    "never started" from "started but crashed," and for a demo audit tool
-    that distinction doesn't matter.
+Concurrency:
+  Both stores use a two-phase lookup: check under lock, release, compute
+  without the lock, insert under lock with conflict re-check. The full
+  Tier 1 + Tier 2 audit runs during `compute()`, so holding a lock there
+  would serialize every worker.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import sqlite3
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from sentinel.findings import Finding
+from sentinel.findings import Evidence, Finding
 from sentinel.verdict import Verdict
 
 
 @dataclass(frozen=True)
 class StoredRecord:
-    """What the store returns for a hit. The verdict itself plus the
-    content_hash that was stored alongside it, so the caller can
-    distinguish a same-hash replay from a conflict."""
     call_id: str
     content_hash: str
     verdict: Verdict
@@ -66,20 +51,21 @@ class Store(Protocol):
     def get(self, call_id: str) -> StoredRecord | None: ...
     def put(self, record: StoredRecord) -> None: ...
     def lookup_or_store(self, call_id: str, content_hash: str,
-                        compute: "callable[[], Verdict]") -> Verdict: ...
+                        compute) -> Verdict: ...
 
 
 class InMemoryStore:
-    """Dict-backed store. Not thread-safe on its own — wrap the call in a
-    lock if used from multiple threads. The pipeline's async path uses one
-    AuditQueue whose workers already serialize via the embedder lock; the
-    store's put() can race two workers writing different call_ids without
-    corrupting the dict, and races on the same call_id are impossible by
-    construction (the queue's seq numbers are unique)."""
+    """Dict-backed store with per-call_id in-flight serialization.
+
+    Two workers arriving for the same call_id: the first claims an
+    in-flight Event and computes; the second waits on the Event and
+    returns the first's verdict. Different call_ids proceed in parallel.
+    """
 
     def __init__(self) -> None:
         self._records: dict[str, StoredRecord] = {}
         self._lock = threading.Lock()
+        self._in_flight: dict[str, threading.Event] = {}
 
     def get(self, call_id: str) -> StoredRecord | None:
         with self._lock:
@@ -91,42 +77,70 @@ class InMemoryStore:
 
     def lookup_or_store(self, call_id: str, content_hash: str,
                         compute) -> Verdict:
-        """The whole point of the store: a two-arrival idempotency check.
-
-        If call_id is unknown: run compute(), store the result, return it.
-        If call_id is known with the same hash: return the stored verdict.
-        If call_id is known with a different hash: return REVIEW with
-        SYS-CONFLICT — do NOT call compute(), do NOT overwrite the record.
-        """
+        # Phase 1: check under lock; claim in-flight slot or find existing.
         with self._lock:
             existing = self._records.get(call_id)
-        if existing is None:
+            if existing is not None:
+                if existing.content_hash == content_hash:
+                    return existing.verdict
+                return _conflict_verdict(
+                    call_id, existing.content_hash, content_hash,
+                )
+            event = self._in_flight.get(call_id)
+            if event is None:
+                event = threading.Event()
+                self._in_flight[call_id] = event
+                is_first = True
+            else:
+                is_first = False
+
+        if not is_first:
+            event.wait()
+            with self._lock:
+                existing = self._records.get(call_id)
+            if existing is None:
+                return _conflict_verdict(
+                    call_id, "unknown (first worker failed)", content_hash,
+                )
+            if existing.content_hash == content_hash:
+                return existing.verdict
+            return _conflict_verdict(
+                call_id, existing.content_hash, content_hash,
+            )
+
+        # We are the first worker for this call_id. Compute, then store
+        # and release the in-flight event.
+        try:
             verdict = compute()
-            self.put(StoredRecord(call_id=call_id, content_hash=content_hash,
-                                  verdict=verdict))
-            return verdict
-        if existing.content_hash == content_hash:
-            return existing.verdict
-        return _conflict_verdict(call_id, existing.content_hash, content_hash)
+        finally:
+            with self._lock:
+                self._in_flight.pop(call_id, None)
+            event.set()
+
+        with self._lock:
+            self._records[call_id] = StoredRecord(
+                call_id=call_id,
+                content_hash=content_hash,
+                verdict=verdict,
+            )
+        return verdict
 
 
 class SQLiteStore:
-    """SQLite-backed store. One file. Stdlib only.
+    """SQLite-backed store with WAL mode and two-phase lookup.
 
-    Schema:
-        records(call_id TEXT PRIMARY KEY, content_hash TEXT, verdict_json TEXT)
-
-    The verdict is stored as JSON. Loading reconstructs a Verdict with its
-    findings. Finding and Evidence are dataclasses, not Pydantic, so the
-    serialization is via dataclasses.asdict / a manual reconstructor.
-    (If Verdict ever gains a non-serializable field, this breaks; the test
-    test_sqlite_round_trip catches it.)
+    WAL mode (PRAGMA journal_mode=WAL) lets a writer proceed while readers
+    read — without it, SQLite's default journal mode serializes every write
+    against every read, and the Python-level lock fix wouldn't help.
+    busy_timeout=5000 gives 5s of retry before SQLITE_BUSY.
     """
 
     def __init__(self, path: str | Path = "sentinel.db") -> None:
         self._path = str(path)
         self._lock = threading.Lock()
         with self._conn() as c:
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA busy_timeout=5000")
             c.execute(
                 "CREATE TABLE IF NOT EXISTS records ("
                 "  call_id TEXT PRIMARY KEY,"
@@ -141,7 +155,8 @@ class SQLiteStore:
     def get(self, call_id: str) -> StoredRecord | None:
         with self._lock, self._conn() as c:
             row = c.execute(
-                "SELECT content_hash, verdict_json FROM records WHERE call_id=?",
+                "SELECT content_hash, verdict_json FROM records "
+                "WHERE call_id=?",
                 (call_id,),
             ).fetchone()
         if row is None:
@@ -155,32 +170,59 @@ class SQLiteStore:
     def put(self, record: StoredRecord) -> None:
         with self._lock, self._conn() as c:
             c.execute(
-                "INSERT OR REPLACE INTO records (call_id, content_hash, verdict_json) "
-                "VALUES (?, ?, ?)",
-                (record.call_id, record.content_hash, _verdict_to_json(record.verdict)),
+                "INSERT OR REPLACE INTO records "
+                "(call_id, content_hash, verdict_json) VALUES (?, ?, ?)",
+                (record.call_id, record.content_hash,
+                 _verdict_to_json(record.verdict)),
             )
 
     def lookup_or_store(self, call_id: str, content_hash: str,
                         compute) -> Verdict:
+        # Phase 1: check under lock.
         with self._lock, self._conn() as c:
             row = c.execute(
-                "SELECT content_hash, verdict_json FROM records WHERE call_id=?",
+                "SELECT content_hash, verdict_json FROM records "
+                "WHERE call_id=?",
                 (call_id,),
             ).fetchone()
-            if row is None:
-                verdict = compute()
-                c.execute(
-                    "INSERT INTO records (call_id, content_hash, verdict_json) "
-                    "VALUES (?, ?, ?)",
-                    (call_id, content_hash, _verdict_to_json(verdict)),
-                )
-                return verdict
+
+        if row is not None:
             if row[0] == content_hash:
                 return _verdict_from_json(row[1])
-        return _conflict_verdict(call_id, row[0], content_hash)
+            return _conflict_verdict(call_id, row[0], content_hash)
+
+        # Phase 2: compute WITHOUT any lock. This is where the full audit
+        # runs; no lock held, no sqlite connection held.
+        verdict = compute()
+
+        # Phase 3: insert under lock, with conflict re-check for the race
+        # where another worker inserted this call_id while we computed.
+        try:
+            with self._lock, self._conn() as c:
+                c.execute(
+                    "INSERT INTO records "
+                    "(call_id, content_hash, verdict_json) VALUES (?, ?, ?)",
+                    (call_id, content_hash, _verdict_to_json(verdict)),
+                )
+            return verdict
+        except sqlite3.IntegrityError:
+            with self._lock, self._conn() as c:
+                row = c.execute(
+                    "SELECT content_hash, verdict_json FROM records "
+                    "WHERE call_id=?",
+                    (call_id,),
+                ).fetchone()
+            if row is None:
+                return _conflict_verdict(
+                    call_id, "unknown (deleted mid-insert)", content_hash,
+                )
+            if row[0] == content_hash:
+                return _verdict_from_json(row[1])
+            return _conflict_verdict(call_id, row[0], content_hash)
 
 
-def _conflict_verdict(call_id: str, stored_hash: str, incoming_hash: str) -> Verdict:
+def _conflict_verdict(call_id: str, stored_hash: str,
+                      incoming_hash: str) -> Verdict:
     return Verdict(
         call_id=call_id,
         status="REVIEW",
@@ -192,25 +234,19 @@ def _conflict_verdict(call_id: str, stored_hash: str, incoming_hash: str) -> Ver
             confidence=1.0,
             reason=(
                 f"same call_id, different content: "
-                f"stored={stored_hash[:20]}…, incoming={incoming_hash[:20]}…"
+                f"stored={stored_hash[:20]}…, "
+                f"incoming={incoming_hash[:20]}…"
             ),
         ),),
         reason="conflict: same call_id, different content",
     )
 
 
-# -- verdict serialization (dataclass <-> JSON) ----------------------------
-
 def _verdict_to_json(v: Verdict) -> str:
-    import dataclasses
-    import json
     return json.dumps(dataclasses.asdict(v), default=str)
 
 
 def _verdict_from_json(s: str) -> Verdict:
-    import json
-    from sentinel.findings import Evidence
-
     payload = json.loads(s)
     findings = tuple(
         Finding(
@@ -223,10 +259,6 @@ def _verdict_from_json(s: str) -> Verdict:
         )
         for f in payload["findings"]
     )
-    # tier2_skipped is added to Verdict in 6.3 (circuit breaker). Forward-
-    # compatible: if the field exists in the payload from a future version,
-    # pass it through; if not, default False. Once Verdict gains the field,
-    # the same line works unchanged.
     kwargs = {}
     if "tier2_skipped" in payload:
         kwargs["tier2_skipped"] = payload["tier2_skipped"]
