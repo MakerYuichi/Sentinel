@@ -2347,3 +2347,298 @@ test encodes a state-at-writing-time; state changes for an unrelated
 reason; test fails; the fix is either (a) restore the old state (wrong,
 undoes the improvement) or (b) update the test to assert the property
 (right). (b) is correct nine times out of nine.
+
+---
+
+## Entry 059 — 2026-12-06 — `ZoneInfo(call.customer_tz)` crashed the whole run on an invalid timezone
+
+**What happened:** After the invariant suite passed at 867 tests, the review
+flagged a fail-closed gap: `metadata.call_window` calls
+`ZoneInfo(call.customer_tz)` directly. The schema only enforces
+`min_length=1` on `customer_tz`, so `"Mars/Olympus"` passes validation and
+`ZoneInfo("Mars/Olympus")` raises `ZoneInfoNotFoundError`. In sync mode the
+exception killed the run; in async mode the worker retried and recorded
+`SYS-WORKER-FAILED`; in `--input` mode it propagated.
+
+**Why it's wrong:** The brief mandates that unevaluable rules fail closed to
+REVIEW, never crash. An unrecognized `customer_tz` means the calling-window
+rule *cannot be evaluated* — the pipeline doesn't know whether 14:20 is
+inside the permitted 08:00–19:00 window because it doesn't know the timezone.
+REVIEW is the correct verdict; a crash is a safety violation on the exact
+input class (malformed metadata) that fail-closed is designed for.
+
+**Diagnosis:** The schema's `min_length=1` on `customer_tz` is a *syntactic*
+check, not a *semantic* one — it accepts any non-empty string. The detector
+treated the field as validated. `ZoneInfo` is the first code that actually
+tries to interpret the string, and it raises. This is the same class as
+AI_LOG 057 (`tier2_skipped` downgrade): a fail-closed path that wasn't
+actually failing closed. Both bugs were on *unevaluable rule* paths, not
+"rule fired wrong" paths.
+
+**Fix:** Wrap `ZoneInfo(...)` in `try/except (ZoneInfoNotFoundError,
+ValueError)` inside `call_window`. On failure, emit an `uncertain` finding
+for P-TIME-01 with a note naming the bad tz. `aggregate()` routes uncertain
+to REVIEW. Two new tests: `test_invalid_customer_tz_fails_closed` (unit
+level, no exception) and `test_invalid_tz_routes_to_review_end_to_end`
+(aggregate → REVIEW).
+
+**Prevention:** Any detector that dereferences a schema field beyond its
+syntactic validation must wrap the semantic access in try/except and emit
+uncertain. The schema's job is "shape is valid"; the detector's job is
+"semantics are interpretable." A schema constraint like `min_length=1` is
+never sufficient to prove a detector's semantic precondition. If the
+detector needs "valid IANA tz," the detector must check for it (fail closed),
+not assume the schema did.
+
+**Recurring theme:** Ninth entry where a fail-closed claim was stated but
+the code path didn't actually fail closed (057, this). The pattern: a
+mode/exception/validation branch is written against the *common* case, and
+the *adversarial* case slips through. The fix is always to feed the
+adversarial case into the branch and assert REVIEW, not PASS and not a
+crash.
+
+---
+
+## Entry 060 — 2026-12-06 — P-ESC-01 missed the customer-last-turn trigger (the worst case, not a skip)
+
+**What happened:** The review flagged that `escalation_on_request_or_distress`
+has an end-of-call check requiring `agent_turns_after_trigger > 0`. If the
+customer asks for a human — or expresses distress — as the *final turn of
+the call*, then `agent_turns_after_trigger == 0` and the function returns
+`[]`. That's a clean PASS on the most common real-world shape of the
+violation.
+
+**Why it's wrong:** The customer asked for a human; the agent never
+responded; the call ended. A human reading the transcript would call that an
+immediate P-ESC-01 violation — the worst case, not a skip. The `> 0` guard
+was presumably meant to avoid double-firing if the loop's ack-detection
+already returned, but the ack path already sets `trigger_idx = None`, so the
+guard is redundant *and* wrong. It excludes exactly the case where the
+customer was left hanging with no agent turn at all.
+
+**Diagnosis:** The condition `trigger_idx is not None and
+agent_turns_after_trigger > 0` conflates two distinct states:
+1. "trigger was acked; the loop set trigger_idx = None" — already handled
+2. "trigger was never acked; call ended with N agent turns after" — violation,
+   fires for any N including zero
+The `> 0` guard was written as if N=0 meant "nothing to report." N=0 is
+"nothing happened after the request" — the strongest case for a violation,
+not the weakest.
+
+**Fix:** Remove the `> 0` guard. If `trigger_idx is not None` at end of
+loop, the trigger was never acked, and the call ending without a response is
+a violation regardless of how many agent turns followed. The `note` field
+now distinguishes three sub-cases so a reviewer sees which shape fired:
+"last turn, no agent response", "requested a human, N agent turns, no ack",
+"distress, N agent turns, no ack". Three new tests: last-turn request,
+last-turn distress, acked-trigger-returns-empty (sanity).
+
+**Prevention:** When a detector models a "trigger then expected response"
+pattern, the zero-response case is the *strongest* case for a violation, not
+a skip. Write the guard as "the trigger was not acked" (a semantic check on
+the state machine's flag), not as "N agent turns followed" (a syntactic
+check on the turn count). The state-machine flag already encodes "not acked";
+use it.
+
+**Recurring theme:** Same class as AI_LOG 024 (template wrong, test right)
+and 057 (fail-closed path not failing closed). The common failure: a
+detector's condition is written for the *convenient* case, and the
+*adversarial* case — the one the rule exists to catch — is silently skipped.
+The defense is to feed each rule's worst case into its test, not just the
+common case.
+
+---
+
+## Entry 061 — 2026-12-06 — SQLite store held the lock during `compute()`, serializing every worker
+
+**What happened:** `SQLiteStore.lookup_or_store` ran `compute()` (the full
+Tier 1 + Tier 2 audit) inside `with self._lock, self._conn() as c:`. Two
+concurrent workers for *different* call_ids serialized on the same lock.
+Under `--mode async --store sqlite --workers 4`, throughput collapsed to
+1-worker speed.
+
+**Why it's wrong:** The lock exists to serialize the DB read/write, not the
+audit. The audit is the expensive part (ONNX inference, pattern matching);
+the DB operation is ~1ms. Holding the lock during compute() means the
+"parallel" async mode is serial on the compute path. The store's design goal
+is "concurrent workers share one store without corruption"; serializing
+compute defeats the concurrency the async mode provides.
+
+**Diagnosis:** A two-phase design is required for any "check then compute
+then write" flow under a lock:
+1. Check under lock (short)
+2. Release the lock and compute (long, parallel)
+3. Re-acquire the lock and insert with conflict re-check (short)
+
+The pre-fix code collapsed phases 1 and 3 into a single locked block that
+also contained phase 2. `InMemoryStore` had the same check-then-act bug (two
+workers could both see `row is None` and both call `compute()`), though it
+manifested differently: double-compute rather than serialized-compute.
+
+**Fix:**
+- **SQLiteStore:** check under lock (connection opened and closed inside
+  the block), release, compute with no lock or connection held, insert
+  under lock with `IntegrityError` conflict re-check. Also `PRAGMA
+  journal_mode=WAL` so the SQLite file itself allows concurrent
+  readers/writers; without WAL, the file lock serializes two concurrent
+  inserts even with the Python-level lock released.
+- **InMemoryStore:** an `_in_flight: dict[str, threading.Event]` map. First
+  worker for a call_id claims the slot and computes; second worker waits on
+  the Event and returns the first's verdict. Prevents double-compute
+  without serializing different call_ids.
+- **Tests:** two concurrency tests, both elapsed-time assertions (a barrier
+  test failed on `BrokenBarrierError` because the barrier's own timeout was
+  racing — another AI_LOG 031-class test-as-time-capsule). Two 0.2s
+  computes must total <0.3s to prove overlap; the pre-fix total was ~0.4s.
+
+**Prevention:** Any lock-guarded section must contain only the operations
+that *need* the lock. If a long-running operation (I/O, model inference,
+network) is inside a critical section, the section is too large. The
+correct pattern for "check, compute, write" is: check-lock, release,
+compute, write-lock. The compute is the expensive part and must be outside.
+
+For SQLite specifically: the Python-level lock is necessary but not
+sufficient. The SQLite file itself has journal modes; the default (DELETE)
+takes a write lock that blocks readers. WAL mode makes the file-level lock
+permissive. Both locks need to be permissive for real concurrency.
+
+**Recurring theme:** Same class as AI_LOG 055 (queue's close() serialized on
+sentinel insertion) and 060 (escalation's worst case skipped). The common
+failure: a lock/concurrency primitive is written for *correctness* and
+forgets *the shape the concurrent caller actually needs*. A lock protects
+the invariant it was designed for, and a broader lock only costs throughput.
+The defense is to reason about which operations need the lock, and to
+measure the concurrent case with an elapsed-time test.
+
+---
+
+## Entry 062 — 2026-12-06 — Tier-2 thresholds hardcoded; calibration had dead field and unclamped t_high
+
+**What happened:** Three related issues in the tier2 calibration surface:
+1. `T_LOW`/`T_HIGH` were literals in `detector.py`. The calibration report
+   (`bench/calibration_report.md`) documents the sweep that produced
+   them. Two sources of truth.
+2. `CalibrationReport.per_rule_overlap` was a field that was always `{}`
+   since 5.4a-fix. Dead field, dead local, dead passing line.
+3. `calibration.py` could emit `chosen_t_high > 1.0` (cosine ceiling is 1.0,
+   so any threshold above 1.0 is unreachable — every input scores below it).
+   A positive-margin calibration with `neg_max + margin > 1.0` would set a
+   t_high that can never fire.
+
+**Why it's wrong:** The thresholds are *model behavior* — how the semantic
+detector bands scores. The calibration report documents the sweep that
+produced them. Having two sources means a maintainer who changes one but not
+the other creates a silent drift. The dead field is a maintenance trap: it
+looks like it's part of the report but nobody reads it. The unclamped t_high
+is a correctness bug: a calibration that emits 1.05 means the detector can
+never fire above 1.0, so every violation routes to uncertain (and gets
+REVIEW) instead of VIOLATION — Tier 2 becomes a triage queue rather than a
+detector.
+
+**Diagnosis:** Thresholds were authored during 5.4 as literals because the
+calibration output was a print, not a dataclass with a documented source.
+When the calibration report was written, the numbers were copied into it,
+but the code stayed literal. The dead field was part of an earlier design
+(per-rule thresholds) that was abandoned when the single-pair design was
+chosen; the field wasn't removed. The unclamped t_high was a missing
+`min(..., 1.0)` — an oversight in the "positive margin, clamp to the
+ceiling" path.
+
+**Fix:**
+- New `src/sentinel/tier2/config.py` with `T_UNCERTAIN = 0.685`,
+  `T_CLEAR = 0.75`, and a module docstring explaining why these are
+  constants not policy (they're model behavior, calibration report documents
+  the sweep). Includes an `assert 0.0 <= T_UNCERTAIN < T_CLEAR <= 1.0` to
+  catch future edits.
+- `detector.py` imports from `config.py` (with backward-compat aliases
+  `T_LOW = T_UNCERTAIN`, `T_HIGH = T_CLEAR` for existing callers).
+- `calibration.py`: `chosen_t_high = min(neg_max + margin, 1.0)` when
+  `separation_margin > 0`; delete `per_rule_overlap` field, local, and
+  passing line.
+
+**Prevention:** Any value that a benchmark produces and code consumes must
+live in a module that both the benchmark and the consumer import. A literal
+plus a documented value is two values, not one. The "single source of truth"
+discipline applies wherever a number is calibrated, swept, or empirically
+derived — not just to declarative policy.
+
+The unclamped t_high is a guardrail: any threshold on a cosine similarity
+must be clamped to `[-1, 1]`. Add the clamp at the same place the value is
+computed, not at the consumer. A consumer-side clamp is a workaround; a
+producer-side clamp is the fix.
+
+**Recurring theme:** Same class as AI_LOG 024 (duplicated `_expected_verdict_status`)
+and 026 (expected-verdict logic re-implemented in ablation). The pattern: a
+value or rule is derived in one place and duplicated somewhere else; the two
+drift. The fix is always to extract to one module, import from both, and
+delete the copy.
+
+---
+
+## Entry 063 — 2026-12-06 — Duplicated `Rule`/`load_rules` in traceability; `_VERIFICATION_PATTERNS` differed by design
+
+**What happened:** Two related drift risks the review flagged:
+1. `traceability.py` defined its own `Rule` dataclass (4 fields) and
+   `load_rules` function, duplicating `policy.py`'s fuller versions.
+2. `_VERIFICATION_PATTERNS` appeared in both `state_machine.py` and `pii.py`
+   with different contents — `state_machine.py` had `last 4 digits` /
+   `last four digits`, `pii.py` had the aadhaar/otp/pin variants.
+
+**Why it's wrong:**
+1. Two `load_rules` means two ways to parse `policy.yaml` and two `Rule`
+   shapes. A field added to `policy.py`'s `Rule` wouldn't propagate to
+   `traceability.py`'s, silently. The traceability check would keep working
+   on its 4-field subset but couldn't answer questions about the added
+   fields.
+2. The two pattern lists genuinely differ — but the difference is
+   *unintentional-looking*. A future maintainer sees "duplicated pattern
+   list, must be a merge opportunity" and unifies them. Unifying would
+   silently change which calls P-ID-02 vs P-ID-03 fire on — a golden-bank
+   behavior change that the contract test might or might not catch,
+   depending on the exact phrasing.
+
+**Diagnosis:**
+1. The duplication was a convenience — `traceability.py` was written early,
+   `policy.py` grew later, and the traceability code was never re-pointed at
+   the fuller module. The 4-field subset was enough for
+   `rules_without_tests` (which only reads `r.id`), so the drift went
+   unnoticed.
+2. The two pattern lists model **different properties**, by design:
+   - P-ID-02 (`verify_before_disclose`) checks the *exchange* — the agent
+     asks for verification, the customer answers. Any customer answer
+     counts. The patterns match the *agent's question*, so `last 4 digits`
+     appears (agent says it).
+   - P-ID-03 (`spoken_without_verification`) requires an *explicit phrase*
+     in the *customer's turn* — DOB, PAN ending, Aadhaar ending, OTP, PIN.
+     A bare number is not a strong identity proof (AI_LOG 016). So the
+     patterns are the customer-side phrase list.
+
+The two lists differ because the two detectors consume them differently.
+That was never documented.
+
+**Fix:**
+- **Item 9A:** Delete `traceability.py`'s local `Rule`/`load_rules`,
+  `import yaml`, `from dataclasses import dataclass`. Import
+  `from sentinel.policy import Rule, load_rules`. `rules_without_tests`
+  keeps working via the imported `Rule`.
+- **Item 9B:** Add a doc comment above each `_VERIFICATION_PATTERNS` block
+  explaining the split and warning against unification. No code change —
+  the difference is intentional.
+
+**Prevention:** Duplicated definitions drift because the *deletion* of the
+duplicate requires an inspection that the *creation* did not. The
+discipline: when a helper or dataclass is added, grep for existing
+definitions in the repo. `grep -rn "class Rule\b"` would have found both.
+The traceability version, added later, should have reused `policy.py`'s.
+
+For pattern lists specifically: two lists with similar names that differ
+in content are a *documentation* bug, not a code bug. The fix is to write
+the "why they differ" comment at the definition site, not to merge them
+into one list that serves neither detector correctly.
+
+**Recurring theme:** Same class as AI_LOG 030 (schema change broke
+consumers), 045 (findings composition broke readers), and 061 (SQLite lock
+wrong scope). The pattern: a shared surface (a dataclass, a findings list,
+a lock, a pattern list) has *n* consumers, and a change to one is silently
+correct for some and silently wrong for others. The defense is grep — find
+every consumer, check each one's behavior.
