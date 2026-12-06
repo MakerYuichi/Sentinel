@@ -133,6 +133,15 @@ class SQLiteStore:
     read — without it, SQLite's default journal mode serializes every write
     against every read, and the Python-level lock fix wouldn't help.
     busy_timeout=5000 gives 5s of retry before SQLITE_BUSY.
+
+    Same-call_id race: two workers can both compute (each sees `row is None`
+    in the check phase). The INSERT PRIMARY KEY catches the duplicate — the
+    second INSERT raises IntegrityError, we re-read, and return the first's
+    verdict. That means up to N redundant computes under N-way same-call_id
+    concurrency, but exactly ONE stored record. The invariant the brief
+    mandates is "zero double-processed", not "zero double-computed" — this
+    store preserves the former. For at-most-once compute, use InMemoryStore's
+    in-flight Event map (single-process only).
     """
 
     def __init__(self, path: str | Path = "sentinel.db") -> None:
