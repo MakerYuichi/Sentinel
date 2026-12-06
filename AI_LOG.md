@@ -2305,3 +2305,45 @@ combinations, the states a single-path test doesn't reach. The
 `tier2_skipped` downgrade is the cleanest example the project has of
 that — a real safety flaw, on a real runtime path, found by the one test
 whose job was to look in the gap between two other tests.
+
+---
+
+## Entry 058 — 2026-12-06 — Two integration tests asserted exact header text; header change broke them
+
+**What happened:** After the labeling fix (commit that changed the metrics
+header from "Tier 2: on" to "Pipeline: Tier 1 only + Tier 2 on"), two
+integration tests in `test_cli_integration.py` failed because they asserted
+the literal string "Tier 2: on" and "Tier 2: off".
+
+**Why it's wrong:** The tests' *intent* was "the --tier2 flag takes effect."
+They encoded that intent as a substring match on the header, which is a
+rendered artifact. The header format is not part of the test's claim; the
+behavior is. When the header was deliberately changed to distinguish the
+per-rule table from the confusion matrix, the test interpreted the change
+as a regression.
+
+**Diagnosis:** This is AI_LOG 031's class again (test as time capsule). The
+fix is to assert the *property* — "the output says Tier 2 on" — using a
+substring that survives header refactors. Even better would be to assert
+on the parsed output, but the output is a text table, not a data structure,
+so substring is the pragmatic form.
+
+**Fix:** Updated both assertions from `"Tier 2: on"` to `"Tier 2 on"`,
+plus added the converse (`"Tier 2 off" not in out` for the default case)
+to catch the inverse error. This is a mild strengthening: the tests now
+check that the header correctly says which tier is active, not just that
+one specific substring appears.
+
+**Prevention:** Tests that assert on rendered output are inherently fragile.
+The pattern to follow: assert on the *presence* of the semantic marker
+(`"Tier 2 on"`), not on the exact rendered string (`"Tier 2: on"`). If the
+marker itself changes meaning, the test should be updated deliberately, not
+fail opaquely. A one-word comment on each substring assertion — "the
+header includes this marker" — makes the intent visible.
+
+**Recurring theme:** Ninth entry in the test-as-time-capsule class (013,
+024, 031, 032, 033, 040, 045, 055, this). The pattern is consistent: a
+test encodes a state-at-writing-time; state changes for an unrelated
+reason; test fails; the fix is either (a) restore the old state (wrong,
+undoes the improvement) or (b) update the test to assert the property
+(right). (b) is correct nine times out of nine.
