@@ -40,9 +40,12 @@ At 100k calls/day the sustained rate is ~1.2 calls/s; the measured burst
 capacity is ~332 calls/s (10k calls, 4 real worker threads via
 `asyncio.to_thread` + per-thread ONNX sessions), which is ~285× the
 sustained requirement. Scaling is near-linear to w4 (96.6 → 184.0 →
-331.6 calls/s at w1/w2/w4); at w8 the circuit breaker opened mid-run and
-calls degraded to REVIEW rather than dropping (observed; cause not
-isolated — ONNX contention is the leading hypothesis).
+331.6 calls/s at w1/w2/w4). At w8 the circuit breaker opened mid-run and
+calls degraded to REVIEW rather than dropping. Cause isolated by
+`bench/burst_w8_prewarm.md`: pre-warming all 8 ONNX sessions did not
+prevent the trip, so it's steady-state ONNX contention under
+linux/amd64-on-arm64 emulation pushing Tier-2 calls past the breaker's
+2 s threshold — not cold-start model load.
 
 Verdicts fail closed: anything uncertain, low-confidence, malformed, or
 judge-skipped routes to **REVIEW**, never PASS. The Tier 3 judge may escalate
@@ -131,7 +134,10 @@ Full reports: `bench/burst_w{1,2,4,8}.md` (worker scaling sweep),
 - **P-LANG-01** checks `call.language` against a permitted set — weaker than the
   policy title's "customer preference" (documented in `policy.yaml`).
 - **The circuit breaker can't interrupt** an in-flight hung ONNX call; it only
-  gates future calls.
+  gates future calls. Its 2 s slow threshold is also environment-sensitive:
+  under CPU contention (e.g. emulated amd64) steady-state Tier-2 latency can
+  exceed it and open the breaker — fail-closed by design, but it means
+  "degraded REVIEW" is a real operating mode, not just a hang safeguard.
 - **Speaker-swap** (diarization failure) is chaos-tested, not a text mutation —
   embeddings can't repair speaker labels.
 - **Golden-bank numbers are in-sample.** The held-out run shows Tier 1

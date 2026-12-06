@@ -74,7 +74,7 @@ def _gen_calls(n: int):
         i += 1
 
 
-async def _run_burst(n: int, workers: int) -> dict:
+async def _run_burst(n: int, workers: int, prewarm: bool = False) -> dict:
     rules = load_rules(POLICY)
     det_params = {r.tier1: r.params for r in rules}
     det_fns = {name: registry.get(name) for name in registry.names()}
@@ -90,6 +90,19 @@ async def _run_burst(n: int, workers: int) -> dict:
                               tier2_enabled=True, breaker=breaker)
         latencies.append(time.perf_counter() - t0)
         return verdict
+
+    if prewarm:
+        # Pre-create one ONNX session per worker thread BEFORE the timed
+        # region. embedder._model() is per-thread: the first embed_batch on
+        # each executor thread pays model-load cost inside the breaker's
+        # slow_threshold window. If cold-start trips the breaker at high
+        # worker counts, pre-warming isolates that from steady-state
+        # contention. Excluded from wall clock — this measures warm sessions.
+        from sentinel.tier2.embedder import embed_batch
+        await asyncio.gather(*[
+            asyncio.to_thread(embed_batch, ["warmup"])
+            for _ in range(workers)
+        ])
 
     aq.start_workers(process_one)
 
@@ -129,6 +142,7 @@ async def _run_burst(n: int, workers: int) -> dict:
     return {
         "n": n,
         "workers": workers,
+        "prewarm": prewarm,
         "elapsed_s": elapsed,
         "calls_per_s": n / elapsed if elapsed else 0.0,
         "p50": _p(0.50),
@@ -148,17 +162,23 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--n", type=int, default=100_000)
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--prewarm", action="store_true",
+                   help="pre-create per-thread ONNX sessions before timing")
     p.add_argument("--out", type=Path, default=Path("bench/burst_report.md"))
     args = p.parse_args()
 
-    print(f"running burst: n={args.n}, workers={args.workers}")
-    result = asyncio.run(_run_burst(args.n, args.workers))
+    print(f"running burst: n={args.n}, workers={args.workers}"
+          f"{' prewarm' if args.prewarm else ''}")
+    result = asyncio.run(_run_burst(args.n, args.workers,
+                                    prewarm=args.prewarm))
 
     md = [
         "# Burst benchmark",
         "",
         f"- **n calls**: {result['n']}",
-        f"- **workers**: {result['workers']}",
+        f"- **workers**: {result['workers']}"
+        + (" (ONNX sessions pre-warmed before timing)"
+           if result.get("prewarm") else ""),
         f"- **wall clock**: {result['elapsed_s']:.1f}s",
         f"- **throughput**: {result['calls_per_s']:.1f} calls/sec",
         f"- **p50 latency**: {result['p50']*1000:.1f}ms",
