@@ -37,6 +37,7 @@ Pipeline: **Ingest → Tier 1 → Tier 2 → Tier 3 → Aggregator → Store**. 
 - **Determinism:** pinned base `python:3.11.9-slim-bookworm`, hashed `requirements.lock`, sorted findings; byte-identical-output tests.
 - **Queue:** zero dropped work under burst; retries only transient errors; poison calls → REVIEW after 3 attempts.
 - **Edges tested:** speaker-swap chaos, Hinglish (heldout-only), disfluencies, ASR homophones, empty agent turns, zero-norm embeddings, breaker mid-flight.
+- **Tier 3 evidence anchor:** Tier 3 violation evidence spans anchor to the first agent turn, not the actual violation turn — Groq returns a call-level verdict, not a turn index. The note field says *"tier3 judge flagged X"* so a reviewer knows the span is the anchor, not the source. A turn-indexed judge output would tighten this; not implemented for time.
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
