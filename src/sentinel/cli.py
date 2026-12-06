@@ -341,6 +341,78 @@ def _sample_block(rows: list[dict[str, Any]], k: int) -> str:
                 lines.append(f"    note={ev.note!r}")
     return "\n".join(lines)
 
+def _input_mode(
+    path: str,
+    det_fns: dict[str, Any],
+    det_params: dict[str, Any],
+    *,
+    tier2_enabled: bool,
+    breaker: Any,
+    judge: Any,
+) -> int:
+    """Audit arbitrary JSONL calls from --input. Prints one verdict line per
+    call, in the format the grader can diff against expected output.
+
+    Per-line format:
+      <call_id>  <status>  <findings_count>  <reason>
+      for each finding: rule_id, tier, status, first-evidence turn idx
+
+    A malformed line (JSON parse error or schema violation) prints REJECTED
+    with the error, not skipped. A grader needs to see their bad input.
+
+    Returns 0 on success, 1 if the file is unreadable.
+    """
+    from sentinel.input_reader import read_input_jsonl, validate_input_file
+    from pathlib import Path
+
+    in_path = Path(path)
+    if not in_path.exists():
+        print(f"error: input file not found: {path}", file=sys.stderr)
+        return 1
+
+    # Pre-flight: count valid lines, report parse errors up front.
+    n_valid, parse_errors = validate_input_file(in_path)
+    if parse_errors:
+        print(f"warning: {len(parse_errors)} malformed line(s):", file=sys.stderr)
+        for err in parse_errors[:5]:
+            print(f"  {err}", file=sys.stderr)
+        if len(parse_errors) > 5:
+            print(f"  ... and {len(parse_errors) - 5} more", file=sys.stderr)
+    print(f"=== INPUT MODE — file={path} lines={n_valid} "
+          f"tier2={'on' if tier2_enabled else 'off'} "
+          f"tier3={'on' if judge is not None else 'off'} ===")
+    print()
+
+    n_processed = 0
+    t0 = time.perf_counter()
+    for lineno, raw, err in read_input_jsonl(in_path):
+        if err is not None:
+            print(f"line {lineno}: REJECTED  {err}")
+            continue
+        try:
+            verdict, findings = _run_one(
+                raw, det_fns, det_params,
+                tier2_enabled=tier2_enabled,
+                breaker=breaker,
+                judge=judge,
+            )
+        except Exception as e:
+            print(f"line {lineno}: ERROR  {type(e).__name__}: {e}",
+                  file=sys.stderr)
+            continue
+        n_processed += 1
+        call_id = verdict.call_id or "<no-id>"
+        print(f"{call_id}\t{verdict.status}\t"
+              f"findings={len(verdict.findings)}\t{verdict.reason}")
+        for f in verdict.findings:
+            ev = f.evidence[0] if f.evidence else None
+            ev_str = f"turn={ev.turn_idx}" if ev else "no-evidence"
+            print(f"  {f.rule_id}\ttier={f.tier}\tstatus={f.status}\t{ev_str}")
+    elapsed = time.perf_counter() - t0
+    print()
+    print(f"Processed {n_processed} call(s) in {elapsed:.2f}s")
+    return 0
+
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="sentinel")
@@ -354,6 +426,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="run Tier 2 semantic detector (default: on)")
     p.add_argument("--tier3", choices=("on", "off"), default="off",
                    help="run Tier 3 Groq judge (default off; requires GROQ_API_KEY)")
+    p.add_argument("--input", type=str, default=None,
+                   help="audit calls from a JSONL file (one call per line); "
+                        "bypasses --bank, prints per-call verdicts")
     p.add_argument("--mode", choices=("sync", "async"), default="sync",
                    help="pipeline mode: sync (default) or async queue+workers")
     p.add_argument("--workers", type=int, default=2,
@@ -375,6 +450,18 @@ def main(argv: list[str] | None = None) -> int:
     _assert_no_detector_collision(rules)
     det_params = {r.tier1: r.params for r in rules}
     det_fns = {name: registry.get(name) for name in registry.names()}
+
+    # --input mode: audit a caller-supplied JSONL file. Bypasses the template
+    # banks entirely; prints per-call verdicts instead of aggregate metrics.
+    if args.input is not None:
+        from sentinel.breaker import CircuitBreaker
+        input_breaker = CircuitBreaker() if args.tier2 == "on" else None
+        return _input_mode(
+            args.input, det_fns, det_params,
+            tier2_enabled=(args.tier2 == "on"),
+            breaker=input_breaker,
+            judge=judge,
+        )
 
     templates, slots_bank = _load_bank(args.bank)
     if not templates:
