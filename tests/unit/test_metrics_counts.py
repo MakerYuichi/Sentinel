@@ -16,7 +16,8 @@ import random
 
 import pytest
 
-from sentinel.cli import _confusion_counts, _counts_cross_rule, _counts_per_rule
+from sentinel.cli import (_confusion_counts, _counts_cross_rule,
+                          _counts_per_rule, _tier1_miss_split)
 from sentinel.datagen.taxonomy import ViolationType, by_rule_id, expected_verdict_status
 from sentinel.datagen.template_types import CallTemplate, build_call, draw_slots
 from sentinel.findings import Evidence, Finding
@@ -47,10 +48,10 @@ def _tpl(template_id, violates: ViolationType, *, variants="both",
     )
 
 
-def _finding(rule_id: str, status: str) -> Finding:
+def _finding(rule_id: str, status: str, tier: str = "tier1") -> Finding:
     return Finding(
         rule_id=rule_id,
-        tier="tier1",
+        tier=tier,
         status=status,
         evidence=(Evidence(turn_idx=0, start=0.0, end=1.0, text_masked="x", note="test"),),
         confidence=1.0,
@@ -166,6 +167,35 @@ def test_confusion_counts_hand_computed():
     # Unreachable cells must be absent
     for cell in [("VIOLATION", "REVIEW"), ("REVIEW", "PASS"), ("REVIEW", "VIOLATION")]:
         assert conf.get(cell, 0) == 0, f"{cell} is unreachable but present"
+
+
+# ---------------------------------------------------------------------------
+# T3b — _tier1_miss_split: only true Tier-1 misses are bucketed
+# ---------------------------------------------------------------------------
+
+def test_tier1_miss_split_only_counts_true_misses():
+    gap_rule = "P-COND-01"
+
+    def _gap_tpl(tid):
+        return _tpl(tid, ViolationType.CONDUCT_PROHIBITED,
+                    known_gap=("P-COND-01",))
+
+    rows = [
+        # Tier-1 miss on the gap rule; Tier 2 violation rescues -> VIOLATION
+        _row(_gap_tpl("m_recovered"), "violating",
+             [_finding("P-COND-01", "violation", tier="tier2")]),
+        # Tier-1 miss; uncertain finding -> REVIEW
+        _row(_gap_tpl("m_escalated"), "violating",
+             [_finding("P-COND-01", "uncertain")]),
+        # Tier-1 miss; nothing fires -> PASS (dropped)
+        _row(_gap_tpl("m_dropped"), "violating", []),
+        # Tier 1 DID fire the gap rule -> not a miss, excluded entirely
+        _row(_gap_tpl("not_miss"), "violating",
+             [_finding(gap_rule, "violation")]),
+        # Clean row -> excluded
+        _row(_gap_tpl("clean_row"), "clean", []),
+    ]
+    assert _tier1_miss_split(rows) == (3, 1, 1, 1)
 
 
 # ---------------------------------------------------------------------------

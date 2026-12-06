@@ -236,6 +236,40 @@ def _confusion_counts(rows: list[dict[str, Any]]) -> dict[tuple[str, str], int]:
     return dict(conf)
 
 
+def _tier1_miss_split(rows: list[dict[str, Any]]) -> tuple[int, int, int, int]:
+    """Split declared-gap Tier-1 misses by full-pipeline outcome.
+
+    A row counts as a Tier-1 miss only if Tier 1 produced no violation
+    finding on a declared-gap expected rule. Returns
+    (n_misses, recovered_violation, escalated_review, dropped_pass).
+
+    The earlier version bucketed the whole (VIOLATION, *) confusion cells,
+    which counted calls Tier 1 already caught — "recovered" could exceed
+    the number of misses.
+    """
+    n_misses = recovered = escalated = dropped = 0
+    for r in rows:
+        if r["variant"] != "violating":
+            continue
+        tpl = r["template"]
+        expected = _expected_rule_set(tpl)
+        tier1_hit = {
+            f.rule_id for f in r["findings"]
+            if f.tier == "tier1" and f.status == "violation"
+        }
+        if not any(rid in tpl.known_tier1_gaps and rid not in tier1_hit
+                   for rid in expected):
+            continue
+        n_misses += 1
+        if r["verdict"].status == "VIOLATION":
+            recovered += 1
+        elif r["verdict"].status == "REVIEW":
+            escalated += 1
+        else:
+            dropped += 1
+    return n_misses, recovered, escalated, dropped
+
+
 def _counts_cross_rule(rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     """Pure counter: cross-rule fires — a rule that fired but wasn't expected.
 
@@ -332,15 +366,13 @@ def _metrics_block(rows: list[dict[str, Any]], rules: list[Any],
         c["fn"] for c in per_rule.values() if c["declared_gap"] > 0
     )
     if tier2_enabled and gaps_reported > 0:
-        conf_early = _confusion_counts(rows)
-        recovered = conf_early.get(("VIOLATION", "VIOLATION"), 0)
-        escalated = conf_early.get(("VIOLATION", "REVIEW"), 0)
-        dropped = conf_early.get(("VIOLATION", "PASS"), 0)
+        n_misses, recovered, escalated, dropped = _tier1_miss_split(rows)
         lines.append("")
         lines.append(
-            f"Note: {gaps_reported} Tier-1 misses on declared-gap rules. "
-            f"Full pipeline outcomes: {recovered} recovered as VIOLATION, "
-            f"{escalated} escalated to REVIEW, {dropped} dropped (PASS)."
+            f"Note: {n_misses} calls where Tier 1 missed a declared-gap rule "
+            f"({gaps_reported} per-rule misses). Full pipeline outcomes on "
+            f"those calls: {recovered} VIOLATION, {escalated} REVIEW, "
+            f"{dropped} PASS."
         )
     conf = _confusion_counts(rows)
     lines.append("")

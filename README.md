@@ -40,9 +40,9 @@ At 100k calls/day the sustained rate is ~1.2 calls/s; the measured burst
 capacity is ~332 calls/s (10k calls, 4 real worker threads via
 `asyncio.to_thread` + per-thread ONNX sessions), which is ~285× the
 sustained requirement. Scaling is near-linear to w4 (96.6 → 184.0 →
-331.6 calls/s at w1/w2/w4); beyond that, ONNX contention can trip the
-circuit breaker, which degrades calls to REVIEW rather than dropping
-them.
+331.6 calls/s at w1/w2/w4); at w8 the circuit breaker opened mid-run and
+calls degraded to REVIEW rather than dropping (observed; cause not
+isolated — ONNX contention is the leading hypothesis).
 
 Verdicts fail closed: anything uncertain, low-confidence, malformed, or
 judge-skipped routes to **REVIEW**, never PASS. The Tier 3 judge may escalate
@@ -106,7 +106,7 @@ policy/policy.yaml
 | Metric | Value |
 |---|---|
 | Gate | full pytest suite passes in-image (`make test-docker`) |
-| `make run` | 1,100 calls audited in ~37 s; bulk 5,000 in ~10.6 s (~473 calls/s) |
+| `make run` | 1,100 calls audited in ~30–40 s; bulk 5,000 in ~10–11 s (~430–470 calls/s; sync-mode timing is noisy) |
 | Burst | 10,000 calls: 96.6 / 184.0 / 331.6 calls/s at 1 / 2 / 4 workers (breaker closed, `tier2_skipped`=0); p99 158.5 ms at w4, 0 dropped |
 | Tier ablation (golden, in-sample) | P-COND-01/02 recall 0.667 → 1.000 with Tier 2; other rules unchanged |
 | **Held-out ablation** (frozen thresholds, run once) | Tier 1 intent recall **0.000** → Tier 1+2 **0.500 / 1.000** (P-COND-01/02; only 2 distinct violating templates/rule). Tier 1 FPs on heldout clean calls: P-ID-01 precision **0.333**, P-ID-02 **0.500** — phrase-list brittleness Tier 2 cannot clear |
@@ -141,6 +141,11 @@ Full reports: `bench/burst_w{1,2,4,8}.md` (worker scaling sweep),
 - **Effective n is small.** Calibration recall 0.706 = 12/17 unique
   positives; clean FP 0.4% = 1/40 unique texts (seed-weighted). Held-out
   Tier-2 deltas rest on 2 distinct violating templates per rule.
+- **Tier 2 matches topic, not intent.** A benign greeting ("This is a call
+  about your personal loan.") scored 0.731 against the P-COND-01 bank —
+  inside the uncertain band. Harmless when other findings decide the
+  verdict, but in a clean call it would send the call to REVIEW. This is
+  the concrete face of the embedding-similarity limit.
 
 ## Status
 

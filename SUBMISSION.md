@@ -42,8 +42,8 @@ Pipeline: **Ingest → Tier 1 → Tier 2 → Tier 3 → Aggregator → Store**. 
 
 Apple Silicon, Docker `linux/amd64`:
 
-- **Burst (10k calls, real threads):** 96.6 / 184.0 / 331.6 calls/s at workers 1/2/4, p99 158.5 ms, 0 failures, breaker closed; beyond w4 the breaker can open → REVIEW (`bench/burst_w8.md`).
-- **`make run`:** 1,100 calls in 37 s; bulk 5,000 in 10.6 s (~473 calls/s), 4.8× under gate.
+- **Burst (10k calls, real threads):** 96.6 / 184.0 / 331.6 calls/s at workers 1/2/4, p99 158.5 ms, 0 failures, breaker closed; at w8 the breaker opened mid-run → mass REVIEW, cause not isolated (`bench/burst_w8.md`).
+- **`make run`:** 1,100 calls in ~30–40 s; bulk 5,000 ~10–11 s (~430–470 calls/s), under the 180 s gate.
 - **Tier ablation (golden):** P-COND-01/02 recall 0.667 → 1.000 with Tier 2.
 - **Held-out ablation (frozen thresholds, run once):** Tier 1 intent recall = **0.000** → Tier 1+2 = 0.500/1.000 (P-COND-01/02; only 2 distinct violating templates/rule — thin n). Tier 1 also false-positives on heldout clean calls: P-ID-01 precision **0.333**, P-ID-02 **0.500** — phrase-list brittleness Tier 2 cannot clear (VIOLATION precedence). Detectors unchanged since; widening is future work (`bench/heldout_ablation_report.md`).
 - **Mutation ablation:** base 0.909/0.909; paraphrase 0.864/0.905 exposes Tier 1 word-order brittleness; `low_confidence` → REVIEW.
