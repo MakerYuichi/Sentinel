@@ -80,7 +80,7 @@ print `REJECTED` with the error; they are never silently dropped. Useful flags:
 
 | Tier | What | Cost | Role |
 |---|---|---|---|
-| 1 | Deterministic detectors: state machines, phrase lists, metadata rules (calling hours, language, ASR floor, latency), PII guard | ~free | Precision-first baseline; catches all 12 rules' hard cases |
+| 1 | Deterministic detectors: state machines, phrase lists, metadata rules (calling hours, language, ASR floor, latency), PII guard | ~free | Fast baseline covering all 12 rules; phrase lists are brittle on unseen wording (see held-out results) |
 | 2 | `bge-small-en-v1.5` embeddings (fastembed/ONNX, baked into image, offline) vs per-rule example banks; cosine bands `<0.685` clear / `[0.685,0.75)` REVIEW / `≥0.75` violation | ~ms/turn | Recovers paraphrased violations Tier 1 misses (+0.33 recall on P-COND-01/02) |
 | 3 | Groq `openai/gpt-oss-20b`, strict JSON, record-replay cache (`data/judge_cache.jsonl`) | ~s/call | Advisory escalation on P-COND-01/02; cannot clear |
 
@@ -108,16 +108,18 @@ policy/policy.yaml
 | Gate | full pytest suite passes in-image (`make test-docker`) |
 | `make run` | 1,100 calls audited in ~37 s; bulk 5,000 in ~10.6 s (~473 calls/s) |
 | Burst | 10,000 calls: 96.6 / 184.0 / 331.6 calls/s at 1 / 2 / 4 workers (breaker closed, `tier2_skipped`=0); p99 158.5 ms at w4, 0 dropped |
-| Tier ablation | P-COND-01/02 recall 0.667 → 1.000 with Tier 2; other rules unchanged |
-| LLM-only baseline | live Groq `gpt-oss-20b` judge alone: recall 0.750, p50 7.1 s vs pipeline 0.833 / 2 ms (n=36, judge covers P-COND-01/02 only); ~$8/day at 100k calls if judge ran on every call |
+| Tier ablation (golden, in-sample) | P-COND-01/02 recall 0.667 → 1.000 with Tier 2; other rules unchanged |
+| **Held-out ablation** (frozen thresholds, run once) | Tier 1 intent recall **0.000** → Tier 1+2 **0.500 / 1.000** (P-COND-01/02; only 2 distinct violating templates/rule). Tier 1 FPs on heldout clean calls: P-ID-01 precision **0.333**, P-ID-02 **0.500** — phrase-list brittleness Tier 2 cannot clear |
+| LLM-only baseline | live Groq `gpt-oss-20b` judge alone vs pipeline (n=36, P-COND-01/02 only): recall gap is **1 call** — the finding is latency/cost: judge p50 7.1 s vs 2 ms, ~$8/day at 100k calls → Tier 3 stays opt-in |
 | Mutation ablation | base recall/precision 0.909/0.909; paraphrase 0.864/0.905 (exposed word-order brittleness → Tier 2's target) |
-| Tier 2 calibration | dev AUC 0.985; at (0.685, 0.75): VIOLATION recall 0.706, catch rate 0.941, clean FP 0.4% |
+| Tier 2 calibration | dev AUC 0.985; at (0.685, 0.75): VIOLATION recall 0.706 (**12/17 unique positives**), catch rate 0.941, clean FP 0.4% (**1/40 unique texts**, seed-weighted) |
 | Build | cold `docker build --no-cache` 243.8 s (pip 170.7 s + model bake 65.6 s); model loads offline; warm <2 s |
 
 Full reports: `bench/burst_w{1,2,4,8}.md` (worker scaling sweep),
 `bench/llm_baseline_report.md` (live Groq judge vs pipeline),
-`bench/tier_ablation_report.md`, `bench/calibration_report.md`,
-`bench/cold_build.md`.
+`bench/tier_ablation_report.md`, `bench/heldout_ablation_report.md`
+(out-of-sample, run once at frozen thresholds),
+`bench/calibration_report.md`, `bench/cold_build.md`.
 
 ## Honest caveats
 
@@ -132,6 +134,13 @@ Full reports: `bench/burst_w{1,2,4,8}.md` (worker scaling sweep),
   gates future calls.
 - **Speaker-swap** (diarization failure) is chaos-tested, not a text mutation —
   embeddings can't repair speaker labels.
+- **Golden-bank numbers are in-sample.** The held-out run shows Tier 1
+  intent-rule recall of 0.000 on unseen wording (Tier 2 recovers 0.500/1.000)
+  and poor disclosure-rule precision (P-ID-01 0.333, P-ID-02 0.500) that
+  Tier 2 cannot clear — phrase-list widening is documented future work.
+- **Effective n is small.** Calibration recall 0.706 = 12/17 unique
+  positives; clean FP 0.4% = 1/40 unique texts (seed-weighted). Held-out
+  Tier-2 deltas rest on 2 distinct violating templates per rule.
 
 ## Status
 

@@ -11,6 +11,8 @@
 | Judge-only (no tiers) | 0.750 (9/12) | 1.000 | 7120ms | 14675ms |
 | Full pipeline (T1+T2) | 0.833 (10/12) | 1.000 | 2ms | 360ms |
 
+**Read this correctly:** the recall gap is **1 call** on n=36 — do not read 0.750 vs 0.833 as a real accuracy difference at this sample size. The finding is **latency and cost**: the judge is ~3500× slower at p50 and costs real money per call, while the local pipeline is free and faster. The judge's 3 misses surfaced as REVIEW (uncertain — API timeouts near the 8 s limit), never as confident wrong-"safe" verdicts; all 72 cached judge responses are complete valid JSON (no MAX_TOKENS truncation observed).
+
 Confusion (expected VIOLATION / expected PASS):
 
 | | TP | FN→REVIEW/PASS | FP | TN |

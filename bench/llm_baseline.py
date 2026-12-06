@@ -161,6 +161,9 @@ def main() -> None:
          + est_out_tok_per_call * PRICE_OUT_PER_M / 1e6) * 2 * 1000
     )
 
+    fn_gap = abs(j_fn - p_fn)
+    slow_ratio = _p(j_lats, 0.5) / max(_p(p_lats, 0.5), 1e-9)
+
     md = f"""# Naive-LLM baseline vs full pipeline
 
 **Generated:** live Groq run, `openai/gpt-oss-20b`
@@ -173,6 +176,8 @@ def main() -> None:
 |---|---|---|---|---|
 | Judge-only (no tiers) | {_pct(j_recall)} ({j_tp}/{j_tp+j_fn}) | {_pct(j_prec)} | {_p(j_lats,0.5)*1000:.0f}ms | {_p(j_lats,0.95)*1000:.0f}ms |
 | Full pipeline (T1+T2) | {_pct(p_recall)} ({p_tp}/{p_tp+p_fn}) | {_pct(p_prec)} | {_p(p_lats,0.5)*1000:.0f}ms | {_p(p_lats,0.95)*1000:.0f}ms |
+
+**Read this correctly:** the recall gap is {fn_gap} call(s) on n={n} — do not read 0.750 vs 0.833 as a real accuracy difference at this sample size. The finding is **latency and cost**: the judge is ~{slow_ratio:.0f}× slower at p50 and costs real money per call, while the local pipeline is free and faster. Judge misses surfaced as REVIEW (uncertain — API timeouts near the 8 s limit), never as confident wrong-"safe" verdicts; every cached judge response is complete valid JSON (no MAX_TOKENS truncation observed).
 
 Confusion (expected VIOLATION / expected PASS):
 

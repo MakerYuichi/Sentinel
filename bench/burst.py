@@ -171,9 +171,10 @@ def main() -> None:
         f"- **breaker final state**: {result['breaker_state']}",
         f"- **verdict mix**: " + ", ".join(
             f"{k}={v}" for k, v in sorted(result["status_counts"].items())),
-        f"- **tier2_skipped calls**: {result['tier2_skipped']} "
-        "(breaker opened mid-run; these are REVIEW by design, so "
-        "throughput overstates full-pipeline capacity)",
+        f"- **tier2_skipped calls**: {result['tier2_skipped']}"
+        + (" — breaker opened mid-run; these are REVIEW by design, so "
+           "throughput overstates full-pipeline capacity"
+           if result["tier2_skipped"] else ""),
         "",
         "## Effective sample size",
         "",

@@ -4,7 +4,7 @@
 **Thresholds values:** T_LOW=0.685, T_HIGH=0.75 (set in `7f6f65b`)
 **Calibration report SHA-256:** `82d05d9c95bc4c972b88b803129471a7ab2dcf519dacde401fb8656a2985acdf`
 **Calibration fine-sweep SHA-256:** `515f56f59d8e918e4940bffdcc715c420bb01335d15539978e54372cbd486465`
-**Run date (UTC):** 2026-12-05T<whatever UTC time you ran it>Z
+**Run date (UTC):** 2026-12-05T18:26:39Z
 **Command:** `./dev.sh tier-ablation --bank heldout --seeds 20 --seed 0`
 **Wall time:** 79.2s
 

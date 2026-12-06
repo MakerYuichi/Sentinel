@@ -13,7 +13,7 @@
 - **outcomes recorded**: 10000
 - **breaker final state**: closed
 - **verdict mix**: PASS=3534, REVIEW=1610, VIOLATION=4856
-- **tier2_skipped calls**: 0 (breaker opened mid-run; these are REVIEW by design, so throughput overstates full-pipeline capacity)
+- **tier2_skipped calls**: 0
 
 ## Effective sample size
 
