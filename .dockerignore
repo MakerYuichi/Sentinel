@@ -1,4 +1,6 @@
 .git/
+.env
+.env.*
 .venv/
 .pip-cache/
 __pycache__/
