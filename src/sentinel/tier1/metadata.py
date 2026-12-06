@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from sentinel.findings import Evidence, Finding
 from sentinel.pii_mask import mask_and_truncate
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sentinel.schema import Call
 from .registry import detector
 
@@ -26,13 +27,39 @@ from .registry import detector
 @detector("metadata.call_window")
 def call_window(call: Call, params: Any) -> list[Finding]:
     """Violation if call.started_at (in customer_tz) is outside [start, end).
-    params is TimeWindowParams with window_start_hour and window_end_hour."""
+    params is TimeWindowParams with window_start_hour and window_end_hour.
+
+    Fail closed on an unrecognized customer_tz: schema only enforces
+    min_length=1, so "Mars/Olympus" passes validation but ZoneInfo raises
+    ZoneInfoNotFoundError. That's an unevaluable rule, and the brief says
+    unevaluable routes to REVIEW, never crashes the pipeline.
+    """
     start_h = params.window_start_hour
     end_h = params.window_end_hour
 
+    try:
+        tz = ZoneInfo(call.customer_tz)
+    except (ZoneInfoNotFoundError, ValueError) as e:
+        t0 = call.turns[0]
+        return [Finding(
+            rule_id="P-TIME-01",
+            tier="tier1",
+            status="uncertain",
+            evidence=(Evidence(
+                turn_idx=0,
+                start=t0.start,
+                end=t0.end,
+                text_masked=mask_and_truncate(t0.text),
+                note=f"cannot resolve customer_tz={call.customer_tz!r}: "
+                     f"{type(e).__name__}",
+            ),),
+            confidence=1.0,
+            reason=f"unevaluable: invalid customer_tz {call.customer_tz!r}",
+        )]
+
     # Reject naive started_at up-front — schema already enforces tz-awareness,
     # but this is the metadata guard that needs the offset.
-    local = call.started_at.astimezone(ZoneInfo(call.customer_tz))
+    local = call.started_at.astimezone(tz)
     hour = local.hour
 
     if start_h <= hour < end_h:

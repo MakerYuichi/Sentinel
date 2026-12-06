@@ -194,3 +194,59 @@ def test_talk_over_within_limit_passes():
         make_turn(1, speaker="customer", start=4.0, end=6.0, text="b"),
     ])
     assert latency_and_dead_air(call, LAT_PARAMS) == []
+
+def test_invalid_customer_tz_fails_closed():
+    """A malformed customer_tz string (passes schema min_length=1 but isn't
+    a valid IANA tz) must not crash the pipeline. It must return an uncertain
+    finding that routes to REVIEW."""
+    from sentinel.schema import Call, Turn
+    from sentinel.tier1.metadata import call_window
+    from sentinel.policy import load_rules
+    from pathlib import Path
+
+    policy = Path(__file__).resolve().parents[3] / "policy" / "policy.yaml"
+    params = next(r.params for r in load_rules(policy) if r.id == "P-TIME-01")
+
+    call = Call(
+        call_id="c_bad_tz",
+        started_at="2026-12-03T14:20:00+05:30",
+        customer_tz="Mars/Olympus",  # invalid IANA key
+        language="en",
+        turns=[Turn(idx=0, speaker="agent", start=0.0, end=1.0,
+                    text="hello", asr_conf=0.95)],
+    )
+
+    findings = call_window(call, params)
+    # Must NOT raise; must return an uncertain finding.
+    assert len(findings) == 1
+    assert findings[0].rule_id == "P-TIME-01"
+    assert findings[0].status == "uncertain"
+    assert "Mars/Olympus" in findings[0].reason
+
+
+def test_invalid_tz_routes_to_review_end_to_end():
+    """The full pipeline (aggregate) turns the uncertain finding into REVIEW."""
+    from sentinel.ingest import ingest
+    from sentinel.tier1.metadata import call_window
+    from sentinel.verdict import aggregate
+    from sentinel.policy import load_rules
+    from pathlib import Path
+
+    policy = Path(__file__).resolve().parents[3] / "policy" / "policy.yaml"
+    params = next(r.params for r in load_rules(policy) if r.id == "P-TIME-01")
+
+    payload = {
+        "call_id": "c_bad_tz_2",
+        "started_at": "2026-12-03T14:20:00+05:30",
+        "customer_tz": "Not/AZone",
+        "language": "en",
+        "turns": [{"idx": 0, "speaker": "agent", "start": 0.0, "end": 1.0,
+                   "text": "hello", "asr_conf": 0.95}],
+    }
+    ing = ingest(payload)
+    assert ing.call is not None
+    findings = call_window(ing.call, params)
+    verdict = aggregate(ing, findings)
+    assert verdict.status == "REVIEW", (
+        f"invalid customer_tz should route to REVIEW, got {verdict.status}"
+    )
