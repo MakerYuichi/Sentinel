@@ -335,18 +335,34 @@ def _bulk_block(elapsed_s: float, n: int) -> str:
     return "\n".join(lines)
 
 
-def _sample_block(rows: list[dict[str, Any]], k: int) -> str:
+def _sample_block(rows, k):
+    """Pick up to k example verdicts with one per status class (PASS,
+    VIOLATION, REVIEW) so a reviewer sees all three shapes."""
     lines = ["", f"Sample verdicts ({k}):"]
-    for r in rows[:k]:
-        v: Verdict = r["verdict"]
+    picked = []
+    seen = set()
+    for r in rows:
+        status = r["verdict"].status
+        if status not in seen and len(picked) < k:
+            picked.append(r)
+            seen.add(status)
+    # Fill remaining slots from the front if fewer than k distinct statuses exist
+    for r in rows:
+        if len(picked) >= k:
+            break
+        if r not in picked:
+            picked.append(r)
+    for r in picked:
+        v = r["verdict"]
         lines.append(f"  [{r['template'].template_id} / {r['variant']}] "
                      f"verdict={v.status} findings={len(v.findings)}")
         if v.findings:
             f = v.findings[0]
             ev = f.evidence[0] if f.evidence else None
             if ev:
-                lines.append(f"    rule={f.rule_id} tier={f.tier} status={f.status} "
-                             f"turn={ev.turn_idx} t={ev.start:.1f}-{ev.end:.1f}")
+                lines.append(f"    rule={f.rule_id} tier={f.tier} "
+                             f"status={f.status} turn={ev.turn_idx} "
+                             f"t={ev.start:.1f}-{ev.end:.1f}")
                 lines.append(f"    text_masked={ev.text_masked[:80]!r}")
                 lines.append(f"    note={ev.note!r}")
     return "\n".join(lines)
