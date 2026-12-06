@@ -61,11 +61,16 @@ class InMemoryStore:
     in-flight Event and computes; the second waits on the Event and
     returns the first's verdict. Different call_ids proceed in parallel.
 
-    The store is wired into --mode async and (optionally) --mode sync /
-    --input via --store memory. When --store none is passed (the default),
-    dedupe is skipped; the golden/dev/heldout banks use unique call_ids,
-    so no double-processing occurs from generated data. Arbitrary JSONL
-    through --input should pass --store memory|sqlite for dedupe.
+    Wired into:
+    - --mode async (when --store memory|sqlite is passed)
+    - --input mode (when --store memory|sqlite is passed)
+
+    NOT wired into --mode sync: the sync path is the fast track used by
+    make run, and the golden/dev/heldout template banks have unique
+    call_ids by construction (no double-processing possible from
+    generated data). Arbitrary JSONL through --input should pass
+    --store memory|sqlite for dedupe. When --store none is passed (the
+    default), dedupe is skipped everywhere.
     """
 
     def __init__(self) -> None:
@@ -183,9 +188,12 @@ class SQLiteStore:
         )
 
     def put(self, record: StoredRecord) -> None:
+        """Store a record. Raises sqlite3.IntegrityError if the call_id
+        already exists — callers that want idempotent replay should use
+        lookup_or_store(), not put()."""
         with self._lock, self._conn() as c:
             c.execute(
-                "INSERT OR REPLACE INTO records "
+                "INSERT INTO records "
                 "(call_id, content_hash, verdict_json) VALUES (?, ?, ?)",
                 (record.call_id, record.content_hash,
                  _verdict_to_json(record.verdict)),

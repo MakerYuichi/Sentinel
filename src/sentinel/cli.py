@@ -596,7 +596,7 @@ def main(argv: list[str] | None = None) -> int:
                     call_id=f"{tpl.template_id}_{variant}_{s}",
                 )
                 verdict, findings = _run_one(
-                    call.model_dump("json") if False else call.model_dump(mode="json"),
+                    call.model_dump(mode="json"),
                     det_fns, det_params,
                     tier2_enabled=(args.tier2 == "on"),
                     breaker=breaker,
@@ -638,17 +638,17 @@ def main(argv: list[str] | None = None) -> int:
                     if not isinstance(ing, Accepted):
                         return _run_one(payload, det_fns, det_params,
                                         tier2_enabled=(args.tier2 == "on"),
-                                        breaker=breaker)[0]
+                                        breaker=breaker, judge=judge)[0]
                     if store is None:
                         return _run_one(payload, det_fns, det_params,
                                         tier2_enabled=(args.tier2 == "on"),
-                                        breaker=breaker)[0]
+                                        breaker=breaker, judge=judge)[0]
                     return store.lookup_or_store(
                         ing.dedupe_key,
                         ing.content_hash,
                         lambda: _run_one(payload, det_fns, det_params,
                                          tier2_enabled=(args.tier2 == "on"),
-                                         breaker=breaker)[0],
+                                         breaker=breaker, judge=judge)[0],
                     )
 
 
