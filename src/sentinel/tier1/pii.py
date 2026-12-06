@@ -18,6 +18,12 @@ _PII_DETECTORS = [
     ("IFSC", re.compile(r"\b[A-Z]{4}0[A-Z0-9]{6}\b")),
 ]
 
+# Verification patterns for P-ID-03: the customer's turn must contain an
+# EXPLICIT verification phrase (DOB, PAN ending, Aadhaar ending, OTP, PIN).
+# A bare date or a numeric answer is NOT a strong identity proof (AI_LOG 016).
+# These differ from state_machine.py's patterns by design: P-ID-02 models
+# the ask-then-answer exchange, P-ID-03 requires the explicit phrase.
+# Do NOT unify the two lists.
 _VERIFICATION_PATTERNS = (
     "date of birth", "dob", "last 4", "last four",
     "pan ending", "pan ends with",

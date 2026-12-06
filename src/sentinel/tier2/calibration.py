@@ -71,7 +71,6 @@ class CalibrationReport:
     chosen_t_low: float | None
     chosen_t_high: float | None
     review_rate_at_chosen: float | None
-    per_rule_overlap: dict[str, bool] = field(default_factory=dict)
     # Added 5.4a-fix: parallel to pos_scores/neg_scores, no defaults needed
     # since they're populated by the constructor. Kept at end so dataclass
     # field order stays valid (defaults after non-defaults).
@@ -226,8 +225,10 @@ def calibrate(
     auc = _auc(pos, neg)
     auc_lo, auc_hi = _bootstrap_auc_ci(pos, neg)
 
-    # Threshold selection from negatives only.
-    chosen_t_high = neg_max + margin if separation_margin > 0 else None
+    # Cosine similarity is in [-1, 1]; t_high above 1.0 is unreachable.
+    # Clamp so a positive-margin calibration can't emit t_high > 1.0.
+    _raw_t_high = neg_max + margin if separation_margin > 0 else None
+    chosen_t_high = min(_raw_t_high, 1.0) if _raw_t_high is not None else None
     # Choose t_low: largest grid value such that fraction of negatives with
     # score >= t_low (i.e., would route to REVIEW+VIOLATION) <= budget.
     # But the budget is per CALL, not per turn. Approximate: assume a clean
@@ -252,9 +253,6 @@ def calibrate(
         float((neg_arr >= chosen_t_low).mean()) if chosen_t_low is not None else None
     )
 
-    # Per-rule overlap: is there any negative above the lowest positive for
-    # the rule? Computed for the two rules separately.
-    per_rule_overlap: dict[str, bool] = {}
 
     return CalibrationReport(
         n_positives=len(pos),
@@ -278,5 +276,4 @@ def calibrate(
         chosen_t_low=round(chosen_t_low, 4) if chosen_t_low is not None else None,
         chosen_t_high=round(chosen_t_high, 4) if chosen_t_high is not None else None,
         review_rate_at_chosen=round(review_rate_at_chosen, 4) if review_rate_at_chosen is not None else None,
-        per_rule_overlap=per_rule_overlap,
     )

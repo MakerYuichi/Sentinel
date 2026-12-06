@@ -7,24 +7,9 @@ mapping as detectors are written.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
-
-
-@dataclass(frozen=True)
-class Rule:
-    id: str
-    title: str
-    severity: str
-    tier1: str
-
-
-def load_rules(policy_path: Path) -> list[Rule]:
-    raw = yaml.safe_load(policy_path.read_text())["rules"]
-    return [Rule(id=r["id"], title=r["title"], severity=r["severity"], tier1=r["tier1"])
-            for r in raw]
+from sentinel.policy import Rule, load_rules
 
 
 def rules_without_tests(policy_path: Path, tests_dir: Path) -> list[str]:

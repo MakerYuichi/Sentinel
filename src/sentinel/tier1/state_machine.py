@@ -111,6 +111,13 @@ _ACCOUNT_DETAIL_PATTERNS = (
     "total due",
     "overdue amount",
 )
+
+# Verification patterns for P-ID-02's EXCHANGE model: the agent asks a
+# verification question ("verify your date of birth", "last 4 digits"),
+# then ANY customer answer counts as the answer. These patterns match the
+# agent's question. They differ from pii.py's _VERIFICATION_PATTERNS by
+# design: P-ID-02 models the exchange shape, P-ID-03 requires an explicit
+# phrase in the customer's turn (AI_LOG 016). Do NOT unify the two lists.
 _VERIFICATION_PATTERNS = (
     "date of birth",
     "dob",
