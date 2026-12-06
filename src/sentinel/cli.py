@@ -399,6 +399,7 @@ def _input_mode(
     tier2_enabled: bool,
     breaker: Any,
     judge: Any,
+    store: Any = None,  # InMemoryStore | SQLiteStore | None
 ) -> int:
     """Audit arbitrary JSONL calls from --input. Prints one verdict line per
     call, in the format the grader can diff against expected output.
@@ -440,12 +441,40 @@ def _input_mode(
             print(f"line {lineno}: REJECTED  {err}")
             continue
         try:
-            verdict, findings = _run_one(
-                raw, det_fns, det_params,
-                tier2_enabled=tier2_enabled,
-                breaker=breaker,
-                judge=judge,
-            )
+            if store is not None:
+                from sentinel.ingest import Accepted, ingest
+                ing = ingest(raw)
+                if isinstance(ing, Accepted):
+                    # Store lookup: same call_id + same content -> stored
+                    # verdict (no recompute); same call_id + different
+                    # content -> SYS-CONFLICT REVIEW.
+                    verdict = store.lookup_or_store(
+                        ing.dedupe_key,
+                        ing.content_hash,
+                        lambda: _run_one(
+                            raw, det_fns, det_params,
+                            tier2_enabled=tier2_enabled,
+                            breaker=breaker,
+                            judge=judge,
+                        )[0],
+                    )
+                    findings = list(verdict.findings)
+                else:
+                    # Malformed input: _run_one produces SYS-MALFORMED;
+                    # the store has no accepted record to store.
+                    verdict, findings = _run_one(
+                        raw, det_fns, det_params,
+                        tier2_enabled=tier2_enabled,
+                        breaker=breaker,
+                        judge=judge,
+                    )
+            else:
+                verdict, findings = _run_one(
+                    raw, det_fns, det_params,
+                    tier2_enabled=tier2_enabled,
+                    breaker=breaker,
+                    judge=judge,
+                )
         except Exception as e:
             print(f"line {lineno}: ERROR  {type(e).__name__}: {e}",
                   file=sys.stderr)
@@ -506,12 +535,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.input is not None:
         from sentinel.breaker import CircuitBreaker
         input_breaker = CircuitBreaker() if args.tier2 == "on" else None
+        # --input mode uses the same --store backend as --mode sync/async.
+        # --store none means no dedupe (legacy behavior); pass
+        # --store memory|sqlite to get idempotency on replay.
+        input_store = None
+        if args.store == "memory":
+            from sentinel.store import InMemoryStore
+            input_store = InMemoryStore()
+        elif args.store == "sqlite":
+            from sentinel.store import SQLiteStore
+            input_store = SQLiteStore(args.store_path)
         return _input_mode(
             args.input, det_fns, det_params,
             tier2_enabled=(args.tier2 == "on"),
             breaker=input_breaker,
             judge=judge,
+            store=input_store,
         )
+
 
     templates, slots_bank = _load_bank(args.bank)
     if not templates:
@@ -531,6 +572,11 @@ def main(argv: list[str] | None = None) -> int:
             for s in range(args.seeds):
                 iteration.append((tpl, variant, s))
 
+    # Circuit breaker: needed in both sync and async modes for Tier 2.
+    # Per-run state (not persistent); see AI_LOG 054 for the design note.
+    from sentinel.breaker import CircuitBreaker
+    breaker = CircuitBreaker() if args.tier2 == "on" else None
+
     try:
         if args.mode == "sync":
             for tpl, variant, s in iteration:
@@ -542,8 +588,11 @@ def main(argv: list[str] | None = None) -> int:
                     call_id=f"{tpl.template_id}_{variant}_{s}",
                 )
                 verdict, findings = _run_one(
-                    call.model_dump(mode="json"), det_fns, det_params,
+                    call.model_dump("json") if False else call.model_dump(mode="json"),
+                    det_fns, det_params,
                     tier2_enabled=(args.tier2 == "on"),
+                    breaker=breaker,
+                    judge=judge,
                 )
                 rows.append({
                     "template": tpl, "variant": variant, "seed": s,
@@ -566,12 +615,10 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 store = None
 
-            # Circuit breaker protects Tier 2. If Tier 2 is off (--tier2 off),
-            # no breaker is needed. If on, breaker is per-run; state does not
-            # carry across CLI invocations (that's a persistent-breaker
-            # future concern, not needed for the burst benchmark).
-            from sentinel.breaker import CircuitBreaker
-            breaker = CircuitBreaker() if args.tier2 == "on" else None
+            # Circuit breaker: already constructed above (before the mode
+            # dispatch) so the sync path also has it. No re-construction
+            # here — the same instance is shared across both paths, and the
+            # async branch just uses it.
 
             async def _run_async():
                 from sentinel.queue import QueueFull
